@@ -9,7 +9,12 @@ import time
 import unittest
 
 import mirrorme_robot_sdk
-from capability_wire import DISCOVERY_TAG, catalog, response as capability_response, selection_features
+from capability_wire import DISCOVERY_TAG, catalog, profile, response as capability_response, selection_features
+
+
+def control_switch_response(session, request_id, actual, epoch):
+    return struct.pack('<HBxHBBIHHIIII', session, 1, 0, 8, 0, 0, 0, 3,
+                       request_id, 0x43530103, actual, epoch)
 
 
 def peer(ready):
@@ -17,10 +22,21 @@ def peer(ready):
     requests = []
     identity = (0, "original-SN")
     control_mode = 0
+    control_switch_supported = False
+    next_velocity_epoch = 0
+    velocity_epoch = 0
     capabilities = None
     capability_requests = []
     next_token = 0x12340000
     pause_accept = False
+    def select_velocity_source(desired):
+        nonlocal control_mode, next_velocity_epoch, velocity_epoch
+        control_mode = desired - 1
+        velocity_epoch = 0
+        if desired == 2:
+            next_velocity_epoch += 1
+            velocity_epoch = next_velocity_epoch
+
     server = socket.socket()
     try:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -55,12 +71,26 @@ def peer(ready):
                     if message == 'capability_requests':
                         ready.send(list(capability_requests))
                         continue
+                    if isinstance(message, dict) and 'app_control_modes' in message:
+                        assert control_switch_supported
+                        for desired in message['app_control_modes']:
+                            select_velocity_source(desired)
+                        ready.send(velocity_epoch)
+                        continue
                     if isinstance(message, dict) and 'capabilities' in message:
                         capabilities = message['capabilities']
+                        control_switch_supported = (
+                            capabilities is not None and (3, 3, 0) in capabilities.get('supported', ()))
+                        if control_switch_supported:
+                            next_velocity_epoch = 0
+                            select_velocity_source(1)
                         capability_requests.clear()
                         ready.send(None)
                         continue
                     identity, control_mode = message
+                    control_switch_supported = False
+                    next_velocity_epoch = 0
+                    velocity_epoch = 0
                     capabilities = None
                     capability_requests.clear()
                     ready.send(None)
@@ -94,7 +124,18 @@ def peer(ready):
                     body = clients[sock][0][24:24 + body_size]
                     clients[sock][0] = clients[sock][0][24 + body_size:]
                     requests.append(req)
-                    if mode == 7 and capabilities is not None:
+                    if mode == 8:
+                        assert control_switch_supported
+                        robot_port, joint_port, revision, rate = struct.unpack_from('<HHHH', req, 2)
+                        request_id, desired, reserved = struct.unpack_from('<III', req, 12)
+                        assert (robot_port, joint_port, revision, rate, reserved) == (0, 0, 3, 0, 0)
+                        assert request_id != 0 and desired in (1, 2)
+                        state = clients[sock][3]
+                        assert state is not None and state['mode'] == 2 and state['session'] == session
+                        assert state['velocity_epoch_feedback']
+                        select_velocity_source(desired)
+                        sock.sendall(control_switch_response(session, request_id, desired, velocity_epoch))
+                    elif mode == 7 and capabilities is not None:
                         operation = struct.unpack_from('<I', req, 16)[0]
                         request_id = struct.unpack_from('<I', req, 12)[0]
                         features = selection_features(body) if operation == 2 else []
@@ -102,9 +143,11 @@ def peer(ready):
                         token = clients[sock][2]
                         sock.sendall(capability_response(session, operation, request_id, token,
                                                         catalog(capabilities, features)))
-                        if operation == 2:
-                            state = clients[sock][3]
-                            if state is not None:
+                        state = clients[sock][3]
+                        if state is not None:
+                            if operation == 1:
+                                state['capability_queried'] = True
+                            elif operation == 2:
                                 state.update(token=token, enabled=features,
                                              topology_revision=capabilities['topology_revision'])
                     elif mode == 4:
@@ -124,16 +167,26 @@ def peer(ready):
                         response = bytearray(32)
                         struct.pack_into('<HBxHBB', response, 0, session, 1, 50, mode, 3)
                         clients[sock][1] = response
+                        velocity_epoch_feedback = (
+                            control_switch_supported and mode == 2 and
+                            struct.unpack_from('<I', req, 20)[0] == 0x43534550)
                         clients[sock][3] = {'port': struct.unpack_from('<H', req, 2)[0],
-                                             'token': clients[sock][2], 'enabled': [], 'mode': mode}
+                                             'token': clients[sock][2], 'enabled': [],
+                                             'mode': mode, 'session': session,
+                                             'velocity_epoch_feedback': velocity_epoch_feedback,
+                                             'capability_queried': False}
             for sock, state in list(clients.items()):
                 response = state[1]
                 if response is not None:
                     try:
+                        subscribed = state[3]
+                        discovery_or_epoch = DISCOVERY_TAG if capabilities is not None else 0
+                        if subscribed['velocity_epoch_feedback'] and subscribed['capability_queried']:
+                            discovery_or_epoch = velocity_epoch
                         struct.pack_into('<III', response, 20,
                                          0x434D0001 if control_mode is not None else 0,
                                          control_mode if control_mode is not None else 0,
-                                         DISCOVERY_TAG if capabilities is not None else 0)
+                                         discovery_or_epoch)
                         sock.sendall(response)
                     except OSError:
                         sock.close()
@@ -295,7 +348,6 @@ class RobotFeaturesTest(unittest.TestCase):
             rough = receive_matching(lambda packet: packet[5] == 16)
             self.assertEqual((rough[4], rough[34]), (6, 0))
             self.assertEqual(struct.unpack_from('<6f', rough, 8), (0,) * 6)
-            sdk.setVelocityControlFlag(True)
             self.assertTrue(sdk.setVelocity(.2, -.1, .3))
             packet = receive_matching(lambda packet: packet[5] == 16 and
                                       abs(struct.unpack_from('<f', packet, 8)[0] - .2) < .001)
@@ -393,6 +445,107 @@ class RobotFeaturesTest(unittest.TestCase):
                 sdk.disconnect()
                 self.assertIsNone(sdk.getControlMode())
 
+    def test_velocity_source_switch_with_legacy_firmware(self):
+        self.addCleanup(self.configure_peer)
+        for version in (None, 1, 2):
+            with self.subTest(version=version):
+                self.configure_peer()
+                if version is not None:
+                    capabilities = profile(count=12, product_model_type=0)
+                    capabilities['supported'].append((3, version, 0))
+                    self.channel.send({'capabilities': capabilities})
+                    self.assertTrue(self.channel.poll(3), 'peer configuration timed out')
+                    self.assertIsNone(self.channel.recv())
+                sdk, _ = self.connect(mirrorme_robot_sdk.MotionLevelControl)
+                self.peer_requests(clear=True)
+                self.assertIs(sdk.setControlMode(mirrorme_robot_sdk.ControlMode.Navigator),
+                              mirrorme_robot_sdk.ControlModeSwitchResult.Unsupported)
+                self.assertTrue(sdk.isConnected())
+                self.assertEqual(self.peer_requests(), [])
+                sdk.disconnect()
+
+    def enable_velocity_source_switch(self):
+        self.configure_peer()
+        self.addCleanup(self.configure_peer)
+        capabilities = profile(count=12, product_model_type=0)
+        capabilities['supported'].append((3, 3, 0))
+        self.channel.send({'capabilities': capabilities})
+        self.assertTrue(self.channel.poll(3), 'peer configuration timed out')
+        self.assertIsNone(self.channel.recv())
+
+    def test_velocity_source_switch_on_active_connection(self):
+        self.enable_velocity_source_switch()
+        sdk, _ = self.connect(mirrorme_robot_sdk.MotionLevelControl)
+        self.peer_requests(clear=True)
+        for target in (mirrorme_robot_sdk.ControlMode.Navigator, mirrorme_robot_sdk.ControlMode.RemoteControl):
+            with self.subTest(target=target):
+                self.assertIs(sdk.setControlMode(target), mirrorme_robot_sdk.ControlModeSwitchResult.Success)
+                self.wait(lambda: sdk.getControlMode() == target)
+                self.assertTrue(sdk.isConnected())
+        requests = [(req[10], struct.unpack_from('<I', req, 16)[0]) for req in self.peer_requests()]
+        self.assertEqual(requests, [(8, 2), (8, 1)])
+
+    def test_legacy_velocity_control_flag_selects_velocity_source(self):
+        self.enable_velocity_source_switch()
+        sdk, _ = self.connect(mirrorme_robot_sdk.MotionLevelControl)
+        self.peer_requests(clear=True)
+        for enabled, target in ((True, mirrorme_robot_sdk.ControlMode.Navigator),
+                                (False, mirrorme_robot_sdk.ControlMode.RemoteControl)):
+            with self.subTest(enabled=enabled):
+                with self.assertWarns(DeprecationWarning):
+                    self.assertIsNone(sdk.setVelocityControlFlag(enabled))
+                self.wait(lambda: sdk.getControlMode() == target)
+                self.assertTrue(sdk.isConnected())
+        requests = [(req[10], struct.unpack_from('<I', req, 16)[0]) for req in self.peer_requests()]
+        self.assertEqual(requests, [(8, 2), (8, 1)])
+
+    def test_app_velocity_source_switch_discards_cached_velocity(self):
+        self.enable_velocity_source_switch()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+            receiver.bind(('127.0.0.1', 9527))
+            receiver.settimeout(.1)
+
+            def receive_matching(predicate):
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    try:
+                        packet = receiver.recv(1024)
+                    except socket.timeout:
+                        continue
+                    self.assertEqual(len(packet), 56)
+                    axes = struct.unpack_from('<6f', packet, 8)
+                    epoch = struct.unpack_from('<I', packet, 44)[0]
+                    if predicate(axes, epoch):
+                        return epoch
+                self.fail('expected velocity packet did not arrive')
+
+            sdk, _ = self.connect(mirrorme_robot_sdk.MotionLevelControl)
+            self.assertIs(sdk.setControlMode(mirrorme_robot_sdk.ControlMode.Navigator),
+                          mirrorme_robot_sdk.ControlModeSwitchResult.Success)
+            self.wait(lambda: sdk.setVelocity(.25, 0, 0))
+            old_epoch = receive_matching(lambda axes, epoch: axes[0] == .25 and epoch != 0)
+
+            # Process both App requests before the next heartbeat: the mode is
+            # still Navigator, so the new generation must clear cached input.
+            self.channel.send({'app_control_modes': [1, 2]})
+            self.assertTrue(self.channel.poll(3), 'App source switch timed out')
+            new_epoch = self.channel.recv()
+            self.assertNotEqual(new_epoch, old_epoch)
+
+            def wait_for_zero(axes, epoch):
+                if any(axes):
+                    self.assertEqual(epoch, old_epoch)
+                return not any(axes)
+
+            receive_matching(wait_for_zero)
+            for _ in range(3):
+                self.assertEqual(struct.unpack_from('<6f', receiver.recv(1024), 8), (0,) * 6)
+
+            self.assertTrue(sdk.setVelocity(.5, 0, 0))
+            self.assertEqual(receive_matching(lambda axes, epoch: axes[0] == .5), new_epoch)
+            self.assertEqual(sdk.getControlMode(), mirrorme_robot_sdk.ControlMode.Navigator)
+            sdk.disconnect()
+
     def test_charger_feedback_on_all_three_classes(self):
         for kind in (mirrorme_robot_sdk.RequestRobotState, mirrorme_robot_sdk.MotionLevelControl, mirrorme_robot_sdk.JointLevelControl):
             with self.subTest(kind=kind.__name__):
@@ -452,7 +605,6 @@ class RobotFeaturesTest(unittest.TestCase):
             receiver.bind(('127.0.0.1', 9527))
             receiver.settimeout(2)
             sdk, _ = self.connect(mirrorme_robot_sdk.MotionLevelControl)
-            sdk.setVelocityControlFlag(True)
             self.wait(lambda: sdk.setVelocity(0.3, 0.1, 0.2))
             self.assertIs(sdk.setPose(*axes), False)
 

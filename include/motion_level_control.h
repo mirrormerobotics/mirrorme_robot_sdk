@@ -17,7 +17,13 @@ public:
     bool connect() override;
     void disconnect() override;
 
+    // Wait for the robot to acknowledge the requested velocity source on the
+    // active motion connection. Timeout means the outcome may be unknown.
+    // When selecting Navigator, send a new setVelocity() after success.
+    ControlModeSwitchResult setControlMode(ControlMode mode);
+
     void setMotionCommandRate(uint16_t rate_hz);
+    [[deprecated("Use setControlMode(ControlMode::Navigator or ControlMode::RemoteControl) instead")]]
     void setVelocityControlFlag(bool enabled);
     void setZeroPositionsFlag();  // Unsupported on BPW.
     void setWalk();  // BPW flat-terrain gait; sends zero axes on BPW.
@@ -40,11 +46,11 @@ public:
     // The robot applies its pose-axis mapping (including X/Y swap and X inversion).
     // Requires setPoseTracking() in the current connection; returns false on
     // invalid input, an unavailable session, another selected gait, or send failure.
-    // Uses normalized control independently of setVelocityControlFlag().
+    // Uses normalized control; setVelocity() always uses absolute velocity values.
     bool setPose(float x, float y, float z, float r);
     // Jump/flip calls immediately send one zero-axis motion request. Repeated
     // sends of that request do not create another action. Ordinary velocity,
-    // velocity-control flag and zero-position updates retire Jump/Flip to Walk;
+    // gait and zero-position updates retire Jump/Flip to Walk;
     // continuous gaits (Running, Bipedal, Pronk/Pace/Bound) stay selected.
     // Requires an established control session; requests are not completion ACKs.
     void setLeftFlip();

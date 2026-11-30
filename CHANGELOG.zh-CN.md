@@ -9,6 +9,28 @@
 
 ## [未发布]
 
+## [2.2.0] - 2026-11-25
+
+### 新增
+
+- C++ 和 Python 新增 `setControlMode()`，用于切换 BPX 和 BPX-Pro 的速度源。
+  使用配套固件时，以设备最后成功处理的 App 或 SDK 请求为准。切换到 `Navigator`
+  后需要发送新的 SDK 速度指令。
+- C++/Python server/client 示例新增 `stand-spin` 命令：确认起立与 Walk 反馈后，
+  以 1.0 rad/s 原地转圈 3 秒，随后零速并保持站立；可用 `stop` 中止组合动作。
+
+### 变更
+
+- 速度源切换统一通过 `setControlMode()`。普通 `setVelocity()` 始终发送绝对速度值，
+  归一化姿态输入保持独立；同步更新 C++/Python 示例与回环测试。
+
+### 已弃用
+
+- 弃用 C++/Python `setVelocityControlFlag(bool)`。兼容入口保留 `void` / `None` 返回，
+  `true` 路由到 `Navigator`，`false` 路由到 `RemoteControl`；Python 同时发出
+  `DeprecationWarning`。该接口不再改变报文数值解释；需要获取切换结果时使用
+  `setControlMode()`。
+
 ## [2.0.0] - 2026-11-04
 
 ### 新增
@@ -248,8 +270,7 @@
 
 ### 移除
 
-- 移除仓库中的 1.0.6 wheel。仓库随 1.0.7 提供 Linux 和 Windows wheel；
-  macOS wheel 继续由已配置的 CI 构建流程生成，不再存放于仓库的 wheelhouse。
+- 移除仓库中的 1.0.6 wheel。仓库随 1.0.7 提供 Linux 和 Windows wheel。
 
 ## [1.0.6] - 2026-07-08
 
@@ -339,7 +360,8 @@
 - 首次提供用于机器人状态查询、运动级控制和关节级控制的 C++ SDK。
 - 首次提供 Linux x86_64 和 aarch64 共享库、CMake 配置及 C++ 示例。
 
-[未发布]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/bca9363...HEAD
+[未发布]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.0.0...v2.2.0
 [1.0.11]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.10...v1.0.11
 [1.0.10]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.8...v1.0.9
@@ -347,4 +369,4 @@
 [1.0.7]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/mirrormerobotics/bpx_sdk_open/releases/tag/v1.0.6
 [1.0.4]: https://github.com/mirrormerobotics/bpx_sdk_open/releases/tag/v1.0.4
-[2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/bca9363...HEAD
+[2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/cafa332...v2.0.0

@@ -19,6 +19,8 @@
 
 namespace {
 
+using mirrorme_robot_sdk::ControlMode;
+using mirrorme_robot_sdk::ControlModeSwitchResult;
 using mirrorme_robot_sdk::JointLevelControl;
 using mirrorme_robot_sdk::LegOdom;
 using mirrorme_robot_sdk::MotionLevelControl;
@@ -34,6 +36,7 @@ struct RequestRobotStateObject {
 struct MotionLevelControlObject {
     PyObject_HEAD
     MotionLevelControl* cpp;
+    unsigned int active_control_mode_calls;
 };
 
 struct JointLevelControlObject {
@@ -350,11 +353,16 @@ PyObject* motion_new(PyTypeObject* type, PyObject*, PyObject*) {
     auto* self = reinterpret_cast<MotionLevelControlObject*>(type->tp_alloc(type, 0));
     if (self) {
         self->cpp = nullptr;
+        self->active_control_mode_calls = 0;
     }
     return reinterpret_cast<PyObject*>(self);
 }
 
 int motion_init(MotionLevelControlObject* self, PyObject*, PyObject*) {
+    if (self->active_control_mode_calls != 0) {
+        PyErr_SetString(PyExc_RuntimeError, "a control mode request is in progress");
+        return -1;
+    }
     try {
         delete self->cpp;
         self->cpp = new MotionLevelControl();
@@ -705,6 +713,46 @@ PyObject* motion_set_motion_command_rate(PyObject* self, PyObject* args) {
     Py_RETURN_NONE;
 }
 
+PyObject* motion_set_control_mode(PyObject* self, PyObject* mode) {
+    MotionLevelControl* cpp = motion_cpp(self);
+    if (!cpp) return nullptr;
+    if (!PyLong_Check(mode) || PyBool_Check(mode)) {
+        PyErr_SetString(PyExc_TypeError, "expected a ControlMode integer");
+        return nullptr;
+    }
+
+    int overflow = 0;
+    const long value = PyLong_AsLongAndOverflow(mode, &overflow);
+    if (PyErr_Occurred()) return nullptr;
+    auto result = ControlModeSwitchResult::InvalidMode;
+    if (!overflow && (value == static_cast<long>(ControlMode::RemoteControl) ||
+                      value == static_cast<long>(ControlMode::Navigator))) {
+        auto* motion = reinterpret_cast<MotionLevelControlObject*>(self);
+        bool failed = false;
+        ++motion->active_control_mode_calls;
+        Py_BEGIN_ALLOW_THREADS
+        try {
+            result = cpp->setControlMode(static_cast<ControlMode>(value));
+        } catch (...) {
+            failed = true;
+        }
+        Py_END_ALLOW_THREADS
+        --motion->active_control_mode_calls;
+        if (failed) {
+            PyErr_SetString(PyExc_RuntimeError, "control mode request failed");
+            return nullptr;
+        }
+    }
+
+    PyObject* module = PyImport_AddModule("mirrorme_robot_sdk");
+    if (!module) return nullptr;
+    PyObject* result_type = PyObject_GetAttrString(module, "ControlModeSwitchResult");
+    if (!result_type) return nullptr;
+    PyObject* enum_value = PyObject_CallFunction(result_type, "i", static_cast<int>(result));
+    Py_DECREF(result_type);
+    return enum_value;
+}
+
 PyObject* motion_set_velocity_control_flag(PyObject* self, PyObject* args) {
     MotionLevelControl* cpp = motion_cpp(self);
     if (!cpp) {
@@ -718,7 +766,18 @@ PyObject* motion_set_velocity_control_flag(PyObject* self, PyObject* args) {
     if (truth < 0) {
         return nullptr;
     }
-    cpp->setVelocityControlFlag(truth != 0);
+    if (PyErr_WarnEx(PyExc_DeprecationWarning,
+                     "setVelocityControlFlag() is deprecated; use setControlMode("
+                     "ControlMode.Navigator or ControlMode.RemoteControl) instead", 1) < 0) {
+        return nullptr;
+    }
+    PyObject* mode = PyLong_FromLong(static_cast<long>(truth != 0 ? ControlMode::Navigator
+                                                                  : ControlMode::RemoteControl));
+    if (!mode) return nullptr;
+    PyObject* result = motion_set_control_mode(self, mode);
+    Py_DECREF(mode);
+    if (!result) return nullptr;
+    Py_DECREF(result);
     Py_RETURN_NONE;
 }
 
@@ -1019,7 +1078,10 @@ PyMethodDef MotionMethods[] = {
     METHOD("getBatteryTimestamp", state_get_battery_timestamp, METH_NOARGS, nullptr),
     METHOD("getFaultTimestamp", state_get_fault_timestamp, METH_NOARGS, nullptr),
     METHOD("setMotionCommandRate", motion_set_motion_command_rate, METH_VARARGS, nullptr),
-    METHOD("setVelocityControlFlag", motion_set_velocity_control_flag, METH_VARARGS, nullptr),
+    METHOD("setControlMode", motion_set_control_mode, METH_O,
+           "Request a velocity source for the active motion session and return the device-confirmed result."),
+    METHOD("setVelocityControlFlag", motion_set_velocity_control_flag, METH_VARARGS,
+           "Deprecated: use setControlMode(ControlMode.Navigator or ControlMode.RemoteControl)."),
     METHOD("setZeroPositionsFlag", motion_set_zero_positions_flag, METH_NOARGS, nullptr),
     METHOD("setWalk", motion_set_walk, METH_NOARGS, nullptr),
     METHOD("setTrotRun", motion_set_trot_run, METH_NOARGS, "Select BPX-Pro medium-speed gait (15); unsupported on BPW."),
@@ -1231,6 +1293,20 @@ PyMODINIT_FUNC PyInit__mirrorme_robot_sdk() {
     add_int_constant(module, "CONTROL_MODE_UNKNOWN", static_cast<long>(mirrorme_robot_sdk::ControlMode::Unknown));
     add_int_constant(module, "CONTROL_MODE_REMOTE_CONTROL", static_cast<long>(mirrorme_robot_sdk::ControlMode::RemoteControl));
     add_int_constant(module, "CONTROL_MODE_NAVIGATOR", static_cast<long>(mirrorme_robot_sdk::ControlMode::Navigator));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_SUCCESS",
+                     static_cast<long>(ControlModeSwitchResult::Success));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_UNSUPPORTED",
+                     static_cast<long>(ControlModeSwitchResult::Unsupported));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_INVALID_MODE",
+                     static_cast<long>(ControlModeSwitchResult::InvalidMode));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_NOT_CONNECTED",
+                     static_cast<long>(ControlModeSwitchResult::NotConnected));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_REJECTED",
+                     static_cast<long>(ControlModeSwitchResult::Rejected));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_TIMEOUT",
+                     static_cast<long>(ControlModeSwitchResult::Timeout));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_BUSY",
+                     static_cast<long>(ControlModeSwitchResult::Busy));
     add_int_constant(module, "ROBOT_MODEL_UNKNOWN", static_cast<long>(mirrorme_robot_sdk::RobotModel::Unknown));
     add_int_constant(module, "ROBOT_MODEL_BPX", static_cast<long>(mirrorme_robot_sdk::RobotModel::BPX));
     add_int_constant(module, "ROBOT_MODEL_BPX_PRO", static_cast<long>(mirrorme_robot_sdk::RobotModel::BPXPro));

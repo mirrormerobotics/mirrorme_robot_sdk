@@ -4,9 +4,9 @@
 
 MirrorMe Robot SDK 提供机器人状态查询、运动级控制和关节级控制的 C++ 与 Python 接口。
 
-SDK 版本：`2.0.0`
+SDK 版本：`2.2.0`
 
-文档更新日期：`2026-11-06`
+文档更新日期：`2026-11-30`
 
 当前 BPX 实现提供三种使用模式：
 
@@ -75,7 +75,7 @@ Python 同名关节 getter 返回实际 N 轴列表，详见下节。
 
 server/client 示例支持 BPW 的 `gait walk` 和 `gait rough`，其他不支持动作返回
 `ERR unsupported on BPW`；状态示例读取动态关节状态、跳过腿部里程计，关节控制示例提示暂不支持。
-SDK 版本仍为 `2.0.0`。旧报文布局保持不变。
+旧报文布局保持不变。
 
 ### 动态 N 轴关节位置、速度与力矩
 
@@ -172,7 +172,7 @@ vector 重载和 Python 同名动态温度接口不弃用；`JOINT_COUNT` 仍为
 重连清空缓存温度快照。
 
 动态 API 需要匹配的头文件、原生库和 Python 绑定。构建绑定或 wheel 时，
-须在各目标平台从同一源码修订构建原生库。SDK 版本保持 `2.0.0`。
+须在各目标平台从同一源码修订构建原生库。
 
 ## 目录结构
 
@@ -365,11 +365,11 @@ BPW 当前固件的平地上限为 `[4.0, 1.0, 3.0]`，越障上限为 `[1.5, 1.
 
 #### `Walk` 步态起步阈值
 
-通过 `MotionLevelControl::setVelocity(x, y, yaw)` 发送绝对速度值前，必须先调用
-`setVelocityControlFlag(true)`。`setVelocity()` 不会自动开启该模式；未开启时，传入的三个参数不会被按绝对速度值使用。
+`MotionLevelControl::setVelocity(x, y, yaw)` 始终发送绝对速度值，无需设置报文标志。
+在配套的 BPX/BPX-Pro 固件上发送 SDK 行走速度前，应按[切换速度源](#切换速度源)一节选择
+`Navigator`。
 
 ```cpp
-motion.setVelocityControlFlag(true);
 motion.setVelocity(0.3f, 0.0f, 0.0f);
 ```
 
@@ -590,7 +590,8 @@ if (!motion.connect()) {
 | 接口                                         | 说明                             |
 | ------------------------------------------ | ------------------------------ |
 | `setMotionCommandRate(uint16_t rate_hz)`   | 设置周期性指令发送频率。                   |
-| `setVelocityControlFlag(bool enabled)`     | 启用或关闭发送数据包中的速度控制标志。            |
+| `setControlMode(ControlMode mode)` | 在当前运动连接上请求切换至 `RemoteControl` 或 `Navigator`，返回 `ControlModeSwitchResult`。 |
+| `setVelocityControlFlag(bool enabled)`     | 已弃用：`true` 选择 `Navigator`，`false` 选择 `RemoteControl`；不返回切换结果。 |
 | `setZeroPositionsFlag()` | 请求 BPX/BPX-Pro 零位准备；识别为 BPW 时拒绝。 |
 | `setWalk()` | 切换普通行走步态；BPW 上表示平地。 |
 | `setTrotRun()` | 选择已有 BPX-Pro 慢跑步态（`TrotRun=15`）；BPW 不支持。 |
@@ -640,7 +641,57 @@ BPX/BPX-Pro 使用 `setZeroPositionsFlag()` 标零前，必须确认机器人足
 C++ 和 Python 运动示例先识别机型，再对 BPX/BPX-Pro 请求零位准备；BPW 跳过该请求。
 SDK 本身也会拒绝对已识别 BPW 的标零请求。
 
+### 切换速度源
+
+配套的 BPX 和 BPX-Pro 固件提供显式速度源切换。使用支持该功能的 SDK 时，新建和重连的运动会话
+均从 `RemoteControl` 开始。旧版 SDK 沿用原有连接行为。App 和 SDK 都可以选择
+`RemoteControl` 或 `Navigator`，以机器人最后一次成功处理的切换为准。选择 `Navigator`
+需要已建立的运动会话。控制锁、充电互锁或急停生效时，机器人可以拒绝切换到 `Navigator`。
+
+每次 SDK 成功切换到 `Navigator`，或收到设备已确认 App 切换到该模式的反馈后，
+调用 `setVelocity()` 发送新的速度指令。机器人收到该指令前保持零速。
+可通过 `getControlMode()` 读取当前速度源。
+
+C++ 在运动连接建立后发送请求。
+
+```cpp
+// After motion.connect() and once motion.isConnected() is true.
+const auto result = motion.setControlMode(mirrorme_robot_sdk::ControlMode::Navigator);
+if (result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+    return 1;
+}
+```
+
+Python 使用同名方法，返回 `ControlModeSwitchResult` 枚举值。
+
+```python
+from mirrorme_robot_sdk import ControlMode, ControlModeSwitchResult
+
+# After motion.connect() and once motion.isConnected() is true.
+result = motion.setControlMode(ControlMode.Navigator)
+if result != ControlModeSwitchResult.Success:
+    raise RuntimeError(f"Velocity-source request returned {result.name}")
+```
+
+| 结果 | 含义 |
+| --- | --- |
+| `Success = 0` | 机器人已确认所请求的速度源。 |
+| `Unsupported = 1` | 当前设备或固件不支持显式速度源切换。 |
+| `InvalidMode = 2` | 请求的模式不可选择。 |
+| `NotConnected = 3` | 当前 SDK 运动会话不可用。 |
+| `Rejected = 4` | 机器人拒绝本次请求，例如控制锁生效。 |
+| `Timeout = 5` | 等待超时，切换结果尚未确认。可通过 `getControlMode()` 读取后续状态。 |
+| `Busy = 6` | 已有速度源切换请求正在处理。 |
+
+C++ 和 Python 的 `setVelocityControlFlag(bool)` 均已弃用。该接口保留 `void` / `None`
+返回，`true` 路由到 `Navigator`，`false` 路由到 `RemoteControl`；Python 会发出
+`DeprecationWarning`。它不再控制报文数值解释。新代码应使用 `setControlMode()`，
+以便获取切换失败结果。
+
 ### 运动示例流程
+
+直连的 C++ 和 Python 示例在运动演示前申请 `Navigator`。如果返回 `Unsupported`，
+则沿用设备原有行为。申请成功时，示例会在机器人确认坐下后切回 `RemoteControl`。
 
 [C++](example/motion_level_control_example.cpp) 与
 [Python](example/motion_level_control_example.py) 使用相同流程：
@@ -662,7 +713,7 @@ SDK 本身也会拒绝对已识别 BPW 的标零请求。
 都会停止示例；即使 SDK 随后重连，也不自动恢复演示流程。
 
 Ctrl+C 或 POSIX SIGTERM 请求正常退出。清理仅在 Walk/yaw/零速阶段且仍连接时尝试发送零速度；
-进入坐下阶段后，示例清理只调用 `disconnect()`，不再调用 `setVelocity()` 重新请求运动。
+进入坐下阶段后，示例通过 `disconnect()` 结束运动会话。
 这些就绪和阶段等待属于示例自身的流程与校验。SDK `connect()` 发起期望连接，由示例另行确认就绪。
 
 
@@ -672,10 +723,10 @@ BPX 和 BPX-Pro 支持通过 `setPoseTracking()` 请求原地模式。机器人�
 
 `setPose(x, y, z, r)` 在 C++ 和 Python 中都接收四个有限的归一化值，每个值须在 `[-1, 1]` 内，`r` 对应 yaw 输入。这些不是以米或弧度表示的位姿。
 
-- `setPose()` 自动使用归一化控制，不需要调用 `setVelocityControlFlag(false)`，也不会改变调用者为普通速度控制设置的标志。
+- `setPose()` 自动使用归一化控制，不改变当前速度源，也不需要设置速度控制标志。
 - 未在当前连接中调用 `setPoseTracking()`、已选择其他步态、连接未就绪或数值非法时，`setPose()` 返回 `false`，保留上一条有效命令。Python 的参数数量或类型错误抛出 `TypeError`。
 - `setPose()` 更新后由 SDK 后台周期发送，直到后续命令覆盖；它不会自动等待步态反馈。使用 `setPose()` 控制原地姿态，使用 `setVelocity()` 控制行走速度。
-- `setPose(0, 0, 0, 0)` 回到中性输入。`setWalk()` 等步态选择接口离开原地模式时会清零六轴，并恢复原来的速度控制标志；下一条非零行走命令应在步态反馈确认后发送。
+- `setPose(0, 0, 0, 0)` 回到中性输入。`setWalk()` 等步态选择接口离开原地模式时会清零六轴；下一条 `setVelocity()` 使用绝对速度值，非零行走命令应在步态反馈确认后发送。
 - 断线会清零全部六轴；重连后须重新选择原地模式。
 
 完整示例：[C++](example/pose_tracking_example.cpp)、[Python](example/pose_tracking_example.py)。随包提供的 Linux x86_64/aarch64、Windows x86_64 和 macOS arm64 库均包含这两个新接口。
@@ -782,8 +833,8 @@ Python 源码安装编译绑定并链接随包原生库；完整原生实现单�
 重新构建新名称的原生库与 wheel，旧 BPX 库和 wheel 不直接改名为 2.0.0 产物。
 
 发布准备顺序：先在 Linux、Windows 和 macOS 构建改名后的原生实现，将匹配的库和
-头文件同步到本仓库，再运行本仓库的 wheel 工作流。缺少重建原生库的平台不能生成
-新名称的 wheel。
+头文件同步到本仓库，再使用 `scripts/build_wheels.py` 或下文的平台构建脚本，
+用匹配的原生库为各平台构建 wheel。
 
 ## 环境要求与安装步骤
 
@@ -1099,7 +1150,15 @@ python3 example/motion_level_control_client_example.py status
 BPW 使用 `gait walk` 选择平地，`gait rough` 选择越障；不支持的动作返回错误。
 其他机型调用 `gait rough` 会提示不支持。
 
-支持 `zero`、`stand`、`tumbler`、`sit`、`charging-sit`、`damping`、`stop`、`velocity X Y YAW`、`velocity-control on|off` 和 `gait NAME`；`jump up|front|back|left|right` 分别对应向上、向前、向后、向左、向右跳跃（BPX）。实际可用动作以机型支持为准。客户端 `-h`/`--help` 可在不连接服务端时查看完整命令；连接后输入 `help` 可查看命令及全部步态、跳跃选项，`quit`（或 `shutdown`）关闭服务端。客户端显示的 `OK` 表示命令已被服务端处理，不表示机器人已完成动作。
+支持 `zero`、`stand`、`stand-spin`、`tumbler`、`sit`、`charging-sit`、`damping`、`stop`、`velocity X Y YAW`、`velocity-control on|off` 和 `gait NAME`；`jump up|front|back|left|right` 分别对应向上、向前、向后、向左、向右跳跃（BPX）。实际可用动作以机型支持为准。客户端 `-h`/`--help` 可在不连接服务端时查看完整命令；连接后输入 `help` 可查看命令及全部步态、跳跃选项，`quit`（或 `shutdown`）关闭服务端。客户端显示的 `OK` 表示命令已被服务端处理，不表示机器人已完成动作。
+`velocity-control on` 选择 `Navigator`，`off` 选择 `RemoteControl`；`velocity` 仅在需要时选择 `Navigator`，并始终发送绝对速度值；`stop` 先发送零速，再选择 `RemoteControl`。
+
+`stand-spin` 异步执行起立并原地转圈的组合动作：等待新的 `Motion` 与 `Walk` 反馈，以 `1.0 rad/s` 偏航 3 秒，随后零速并保持站立。执行期间拒绝其他运动命令，仍可查询 `status`，并可用 `stop` 中止。配套固件上会先申请 `Navigator`，结束后恢复 `RemoteControl`。起立与 Walk 确认各最多等待 10 秒；连接丢失或运动反馈停更 1 秒会停止组合动作，并由服务端记录日志。
+
+```bash
+./build/motion_level_control_client_example stand-spin
+python3 example/motion_level_control_client_example.py stand-spin
+```
 
 两种服务端的 `charging-sit` 命令均调用 `setChargingSitDown()`。执行中查询 `status`
 可见 `motion_state=24(ChargingSitDown)`；退出到阻尼后可见

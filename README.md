@@ -4,9 +4,9 @@
 
 MirrorMe Robot SDK provides C++ and Python interfaces for robot state queries, motion-level control, and joint-level control.
 
-SDK version: `2.0.0`
+SDK version: `2.2.0`
 
-Documentation updated: `2026-11-06`
+Documentation updated: `2026-11-30`
 
 The current BPX implementation offers three usage modes:
 
@@ -84,7 +84,7 @@ continues to describe the BPX joint interface.
 The server/client examples accept `gait walk` and `gait rough` on BPW and report
 `ERR unsupported on BPW` for unavailable actions. The state example reads
 dynamic joint state and temperature feedback and skips leg odometry; the joint-control example reports the unsupported model.
-The SDK version remains `2.0.0`. Legacy packet layouts are unchanged.
+Legacy packet layouts are unchanged.
 
 ### Dynamic N-axis joint position, velocity and torque
 
@@ -202,7 +202,7 @@ Reconnection clears cached temperature snapshots.
 
 The dynamic APIs require matching headers, native libraries and Python bindings.
 When building bindings or wheels, rebuild the native libraries from the same source
-revision on each target platform. The SDK version remains `2.0.0`.
+revision on each target platform.
 
 ## Before You Start
 
@@ -401,12 +401,12 @@ limits; the preceding table describes BPX-family policies.
 
 #### `Walk` Start Threshold
 
-Call `setVelocityControlFlag(true)` before using
-`MotionLevelControl::setVelocity(x, y, yaw)` for absolute velocities.
-`setVelocity()` does not enable this mode automatically.
+`MotionLevelControl::setVelocity(x, y, yaw)` always sends absolute velocity values;
+no packet-flag setup is required. Select `Navigator` as described in
+[Switch the velocity source](#switch-the-velocity-source) before sending SDK walking
+velocity on compatible BPX/BPX-Pro firmware.
 
 ```cpp
-motion.setVelocityControlFlag(true);
 motion.setVelocity(0.3f, 0.0f, 0.0f);
 ```
 
@@ -643,7 +643,8 @@ Control APIs:
 | API                                        | Description                                                                            |
 | ------------------------------------------ | -------------------------------------------------------------------------------------- |
 | `setMotionCommandRate(uint16_t rate_hz)`   | Sets the periodic command send rate.                                                   |
-| `setVelocityControlFlag(bool enabled)`     | Enables or disables the velocity control flag in outgoing packets.                     |
+| `setControlMode(ControlMode mode)` | Requests `RemoteControl` or `Navigator` on the active motion connection. Returns `ControlModeSwitchResult`. |
+| `setVelocityControlFlag(bool enabled)`     | Deprecated: `true` selects `Navigator`, `false` selects `RemoteControl`; returns no switch result. |
 | `setZeroPositionsFlag()` | Requests zero-position preparation for BPX/BPX-Pro; rejected on an identified BPW. |
 | `setWalk()`                                | Switches to normal walking gait; flat on BPW. |
 | `setTrotRun()` | Selects the existing BPX-Pro jogging gait (`TrotRun=15`); unsupported on BPW. |
@@ -700,7 +701,61 @@ The C++ and Python motion demos identify the product before requesting zero-posi
 preparation on BPX/BPX-Pro; BPW skips this request. The SDK also rejects the request
 when the connected product is identified as BPW.
 
+### Switch the velocity source
+
+Compatible BPX and BPX-Pro firmware provides explicit velocity-source switching.
+New and reconnected motion sessions using an SDK that supports this feature start in
+`RemoteControl`. Older SDKs retain the existing connection behavior.
+The App and SDK can both select `RemoteControl` or `Navigator`. The robot uses the
+last successful selection. Selecting `Navigator` requires an active motion session.
+The robot can reject a switch to `Navigator` while a control lock, the charging
+interlock, or an emergency stop is active.
+
+After each successful SDK request to select `Navigator` or confirmation that the
+App selected it, send a fresh command with `setVelocity()`. The robot holds zero
+velocity until it receives that command. `getControlMode()` reports the current source.
+
+C++ request on an established motion connection:
+
+```cpp
+// After motion.connect() and once motion.isConnected() is true.
+const auto result = motion.setControlMode(mirrorme_robot_sdk::ControlMode::Navigator);
+if (result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+    return 1;
+}
+```
+
+Python uses the same method name and returns a `ControlModeSwitchResult` value:
+
+```python
+from mirrorme_robot_sdk import ControlMode, ControlModeSwitchResult
+
+# After motion.connect() and once motion.isConnected() is true.
+result = motion.setControlMode(ControlMode.Navigator)
+if result != ControlModeSwitchResult.Success:
+    raise RuntimeError(f"Velocity-source request returned {result.name}")
+```
+
+| Result | Meaning |
+| --- | --- |
+| `Success = 0` | The robot confirmed the requested source. |
+| `Unsupported = 1` | The device or firmware does not support explicit velocity-source switching. |
+| `InvalidMode = 2` | The requested mode cannot be selected. |
+| `NotConnected = 3` | The active SDK motion session is unavailable. |
+| `Rejected = 4` | The robot declined the request, for example while a control lock is active. |
+| `Timeout = 5` | The result could not be confirmed before the deadline. Read `getControlMode()` for subsequent state. |
+| `Busy = 6` | A source switch is already pending. |
+
+`setVelocityControlFlag(bool)` is deprecated in C++ and Python. It retains its
+`void` / `None` return and routes `true` to `Navigator` and `false` to
+`RemoteControl`; Python emits `DeprecationWarning`. It no longer controls packet
+value interpretation. Use `setControlMode()` for new code so failures are visible.
+
 ### Motion demo sequence
+
+The direct C++ and Python examples request `Navigator` before the demo.
+On `Unsupported`, they continue with the robot's existing behavior. After a
+successful switch, they return the source to `RemoteControl` once the robot has sat down.
 
 [C++](example/motion_level_control_example.cpp) and
 [Python](example/motion_level_control_example.py) use the same sequence:
@@ -727,7 +782,7 @@ it does not resume the sequence after an SDK reconnection.
 
 Ctrl+C or POSIX SIGTERM requests a clean exit. Cleanup attempts zero velocity only
 in the Walk/yaw/zero-velocity phases while still connected. After entering sit-down,
-the example's cleanup only calls `disconnect()`; it does not call `setVelocity()` again.
+the example ends the motion session with `disconnect()`.
 These readiness and transition waits belong to the demo. SDK `connect()` starts
 a desired connection; the demo separately confirms readiness.
 
@@ -738,10 +793,10 @@ BPX and BPX-Pro support `setPoseTracking()` while already in `MotionState::Motio
 
 `setPose(x, y, z, r)` accepts four finite normalized values in `[-1, 1]` in both C++ and Python; `r` is the yaw input. These are not pose values in meters or radians.
 
-- `setPose()` always uses normalized control without changing the velocity-control preference set for ordinary motion. Calling `setVelocityControlFlag(false)` first is unnecessary.
+- `setPose()` always uses normalized control and does not change the selected velocity source. No velocity-control flag setup is needed.
 - It returns `false` for invalid values, an unavailable connection, or unless pose tracking was selected in the current connection and no other gait has since been selected. Rejected input preserves the last valid command. Python raises `TypeError` for incorrect argument counts or types.
 - The SDK periodically resends the latest input until replaced. `setPose()` does not wait for gait feedback. Use it for pose input and use `setVelocity()` for walking velocity.
-- `setPose(0, 0, 0, 0)` requests neutral input. Leaving pose tracking with `setWalk()` or another gait selector clears all six axes and restores the previous velocity-control preference. Wait for gait feedback before sending nonzero walking velocity.
+- `setPose(0, 0, 0, 0)` requests neutral input. Leaving pose tracking with `setWalk()` or another gait selector clears all six axes; the next `setVelocity()` uses absolute velocity values. Wait for gait feedback before sending nonzero walking velocity.
 - Disconnect clears all six axes. Select pose tracking again after reconnecting.
 
 Complete examples: [C++](example/pose_tracking_example.cpp), [Python](example/pose_tracking_example.py). The bundled Linux x86_64/aarch64, Windows x86_64, and macOS arm64 libraries include these APIs.
@@ -855,9 +910,8 @@ legacy BPX libraries and wheels are not renamed into 2.0.0 artifacts.
 
 For release preparation, first build the renamed native implementation on Linux,
 Windows, and macOS, then install its matching libraries/headers into this
-repository. Run this repository's wheel workflow only after those artifacts
-have been synchronized. A platform without its rebuilt native library cannot
-produce a new-name wheel.
+repository. Build the wheels for each platform with the matching native library
+using `scripts/build_wheels.py` or the platform scripts below.
 
 ## Requirements and Installation
 
@@ -1189,7 +1243,15 @@ example command (limits `[2.5, 0.5, 2.0]`).
 On BPW, use `gait walk` for flat and `gait rough` for obstacle crossing; unsupported
 actions return an error. On other models, `gait rough` reports unsupported.
 
-Commands include `zero`, `stand`, `tumbler`, `sit`, `charging-sit`, `damping`, `stop`, `velocity X Y YAW`, `velocity-control on|off`, and `gait NAME`. For BPX, `jump up|front|back|left|right` selects the five jump directions. Available actions depend on the robot model. Use the client’s `-h`/`--help` to view all commands without connecting. While connected, use `help` to list commands and gait/jump choices; `quit` (or `shutdown`) stops the server. An `OK` response means the server handled the command, not that the robot completed the action.
+Commands include `zero`, `stand`, `stand-spin`, `tumbler`, `sit`, `charging-sit`, `damping`, `stop`, `velocity X Y YAW`, `velocity-control on|off`, and `gait NAME`. For BPX, `jump up|front|back|left|right` selects the five jump directions. Available actions depend on the robot model. Use the client’s `-h`/`--help` to view all commands without connecting. While connected, use `help` to list commands and gait/jump choices; `quit` (or `shutdown`) stops the server. An `OK` response means the server handled the command, not that the robot completed the action.
+`velocity-control on` selects `Navigator`, while `off` selects `RemoteControl`. `velocity` selects `Navigator` only when needed and always sends absolute values; `stop` sends zero velocity before selecting `RemoteControl`.
+
+`stand-spin` starts an asynchronous stand-up and in-place rotation sequence. It waits for fresh `Motion` and `Walk` feedback, commands yaw at `1.0 rad/s` for 3 seconds, then commands zero velocity and remains standing. While it is active, other motion commands are rejected; `status` remains available and `stop` cancels the sequence. The server requests `Navigator` on compatible firmware and restores `RemoteControl` afterwards. Stand-up and Walk confirmation each time out after 10 seconds; connection loss or motion feedback stalled for 1 second stops the sequence and is logged by the server.
+
+```bash
+./build/motion_level_control_client_example stand-spin
+python3 example/motion_level_control_client_example.py stand-spin
+```
 
 `charging-sit` calls `setChargingSitDown()` in both server implementations.
 Query `status` to read `motion_state=24(ChargingSitDown)` while executing,

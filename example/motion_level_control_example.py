@@ -81,6 +81,7 @@ def main():
     next_status = phase_started
     seen_connected = False
     model = None
+    navigator_selected_by_sdk = False
     result = 0
     phase_logs = {
         DemoPhase.PREPARE: ("prepare", None),
@@ -90,6 +91,17 @@ def main():
         DemoPhase.ZERO_VELOCITY: ("zero-velocity", "send zero velocity command for 2 seconds"),
         DemoPhase.SIT_DOWN: ("sit-down", "send sit-down command; waiting for fresh feedback"),
     }
+
+    def select_velocity_source(mode):
+        nonlocal navigator_selected_by_sdk
+        result = motion.setControlMode(mode)
+        if (mode == mirrorme_robot_sdk.ControlMode.Navigator and
+                result == mirrorme_robot_sdk.ControlModeSwitchResult.Unsupported):
+            return
+        if result != mirrorme_robot_sdk.ControlModeSwitchResult.Success:
+            raise RuntimeError(f"{mode.name} velocity source request failed (result={int(result)})")
+        navigator_selected_by_sdk = mode == mirrorme_robot_sdk.ControlMode.Navigator
+        print(f"velocity source: {mode.name}", flush=True)
 
     def enter_phase(next_phase, now, timestamp):
         nonlocal phase, phase_started, phase_baseline, first_command_sent
@@ -138,10 +150,10 @@ def main():
                 if has_feedback and model in (mirrorme_robot_sdk.RobotModel.BPX,
                                                mirrorme_robot_sdk.RobotModel.BPXPro,
                                                mirrorme_robot_sdk.RobotModel.BPW):
+                    select_velocity_source(mirrorme_robot_sdk.ControlMode.Navigator)
                     print("connection: connected", flush=True)
                     print_robot_version(motion)
                     print_identity_availability(motion, True)
-                    motion.setVelocityControlFlag(True)
                     last_motion_timestamp = timestamp
                     last_motion_progress = now
                     enter_phase(DemoPhase.PREPARE, now, timestamp)
@@ -209,6 +221,8 @@ def main():
                     phase_baseline = motion.getMotionStateTimestamp()
                     first_command_sent = True
                 elif motion_progressed and has_feedback and timestamp != phase_baseline and state == mirrorme_robot_sdk.MotionState.LyingDown:
+                    if navigator_selected_by_sdk:
+                        select_velocity_source(mirrorme_robot_sdk.ControlMode.RemoteControl)
                     print("motion demo: completed", flush=True)
                     break
             time.sleep(0.02)

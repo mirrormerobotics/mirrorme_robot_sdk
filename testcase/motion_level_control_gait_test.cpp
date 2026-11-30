@@ -174,11 +174,13 @@ void printState(const mirrorme_robot_sdk::MotionLevelControl& motion) {
     std::cout << '\n';
 }
 
-void disableVelocityControl(mirrorme_robot_sdk::MotionLevelControl& motion) {
-    std::cout << "Setting velocity control flag to false.\n";
-    motion.setVelocityControlFlag(false);
-    // Give the periodic command sender time to transmit the updated flag.
-    std::this_thread::sleep_for(kCommandFlushDelay);
+void selectRemoteControl(mirrorme_robot_sdk::MotionLevelControl& motion) {
+    std::cout << "Selecting RemoteControl velocity source.\n";
+    const auto result = motion.setControlMode(mirrorme_robot_sdk::ControlMode::RemoteControl);
+    if (result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+        std::cerr << "failed to select RemoteControl velocity source (result="
+                  << static_cast<unsigned>(result) << ")\n";
+    }
 }
 
 class SafeStopGuard {
@@ -187,11 +189,10 @@ public:
         : motion_(motion) {}
 
     ~SafeStopGuard() {
-        motion_.setVelocityControlFlag(true);
         motion_.setVelocity(0.0f, 0.0f, 0.0f);
         std::this_thread::sleep_for(kCommandFlushDelay);
         motion_.setWalk();
-        disableVelocityControl(motion_);
+        selectRemoteControl(motion_);
         std::cout << "Sending sit-down command before exit.\n";
         if (!motion_.setSitDown()) {
             std::cerr << "failed to send sit-down command during cleanup\n";
@@ -242,7 +243,7 @@ void stopAndSwitchToWalk(mirrorme_robot_sdk::MotionLevelControl& motion) {
     motion.setVelocity(0.0f, 0.0f, 0.0f);
     motion.setWalk();
     std::this_thread::sleep_for(std::chrono::seconds(1));
-    disableVelocityControl(motion);
+    selectRemoteControl(motion);
 }
 
 bool runVelocityPhase(mirrorme_robot_sdk::MotionLevelControl& motion,
@@ -293,7 +294,12 @@ bool runVelocityPhase(mirrorme_robot_sdk::MotionLevelControl& motion,
 
 bool runMotionObservation(mirrorme_robot_sdk::MotionLevelControl& motion,
                           float speed_mps) {
-    motion.setVelocityControlFlag(true);
+    const auto source_result = motion.setControlMode(mirrorme_robot_sdk::ControlMode::Navigator);
+    if (source_result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+        std::cerr << "failed to select Navigator velocity source (result="
+                  << static_cast<unsigned>(source_result) << ")\n";
+        return false;
+    }
 
     bool has_gait_feedback = false;
     std::uint8_t final_gait = 0;

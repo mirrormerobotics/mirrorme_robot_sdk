@@ -185,6 +185,17 @@ class ServerClientExamplesTest(unittest.TestCase):
         self.assertEqual(module.format_joint_count(feedback), '16')
 
     def test_interoperability(self):
+        channel = robot_features.RobotFeaturesTest.channel
+
+        def ask(message):
+            channel.send(message)
+            self.assertTrue(channel.poll(3), 'peer configuration timed out')
+            return channel.recv()
+
+        self.assertIsNone(ask(((0, 'original-SN'), 0)))
+        capabilities = robot_features.profile(count=12, product_model_type=0)
+        capabilities['supported'].append((3, 3, 0))
+        self.assertIsNone(ask({'capabilities': capabilities}))
         servers = [[sys.executable, str(ROOT / 'example/motion_level_control_server_example.py')]]
         clients = [[sys.executable, str(ROOT / 'example/motion_level_control_client_example.py')]]
         if os.environ.get('MIRRORME_ROBOT_SDK_EXAMPLE_BUILD'):
@@ -245,6 +256,27 @@ class ServerClientExamplesTest(unittest.TestCase):
                             for text in ('SN=original-SN', 'model=BPX', 'control_mode=RemoteControl (1)',
                                          'battery_level=', 'battery_current=', 'charger_in1=', 'charger_in2='):
                                 self.assertIn(text, result.stdout)
+                            self.assertIsNone(ask('clear_requests'))
+                            for x in ('0.2', '0.3'):
+                                result = command(client, 'velocity', x, '0', '0')
+                                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            result = command(client, 'velocity-control', 'on')
+                            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            requests = ask('requests')
+                            self.assertEqual([req[10] for req in requests if req[10] == 8], [8])
+                            deadline = time.monotonic() + 3
+                            while True:
+                                self.assertLess(time.monotonic(), deadline)
+                                packet = udp.recv(1024)
+                                if (len(packet) == 56 and
+                                        abs(struct.unpack_from('<f', packet, 8)[0] - .3) < .001):
+                                    break
+                            self.assertEqual(packet[32], 1)
+                            result = command(client, 'stop')
+                            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            self.assertIn('OK velocity stopped', result.stdout)
+                            result = command(client, 'status')
+                            self.assertIn('control_mode=RemoteControl (1)', result.stdout)
                             for words in [('jump', 'invalid'), ('velocity', 'nan', '0', '0')]:
                                 result = command(client, *words)
                                 self.assertNotEqual(result.returncode, 0)
@@ -299,6 +331,142 @@ class ServerClientExamplesTest(unittest.TestCase):
                         self.assertEqual(process.wait(timeout=5), 0)
                         log.seek(0)
                         self.assertRegex(log.read(), r'robot state: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} .*battery_level=.*battery_current=.*charger_in1=.*charger_in2=')
+                    finally:
+                        if process.poll() is None:
+                            process.terminate()
+                            process.wait(timeout=5)
+        self.assertIsNone(ask(((0, 'original-SN'), 0)))
+
+    def test_stand_spin_sequence_and_stop(self):
+        servers = [[sys.executable, str(ROOT / 'example/motion_level_control_server_example.py')]]
+        clients = [[sys.executable, str(ROOT / 'example/motion_level_control_client_example.py')]]
+        if os.environ.get('MIRRORME_ROBOT_SDK_EXAMPLE_BUILD'):
+            build = Path(os.environ['MIRRORME_ROBOT_SDK_EXAMPLE_BUILD'])
+            servers.append([str(build / 'motion_level_control_server_example')])
+            clients.append([str(build / 'motion_level_control_client_example')])
+        for server, client in zip(servers, clients):
+            with self.subTest(server=server[-1], client=client[-1]):
+                with socket.socket() as reservation:
+                    reservation.bind(('127.0.0.1', 0))
+                    port = reservation.getsockname()[1]
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
+                    reservation.bind(('127.0.0.1', 0))
+                    state_port = reservation.getsockname()[1]
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, tempfile.TemporaryFile(mode='w+') as log:
+                    udp.bind(('127.0.0.1', 9527))
+                    udp.setblocking(False)
+                    process = subprocess.Popen(server + ['--robot-ip', '127.0.0.1', '--state-port', str(state_port),
+                                               '--listen-port', str(port)], stdout=log, stderr=log)
+                    state = 0
+                    gait = 16
+                    timestamp = 100
+                    commands = []
+
+                    def command(*words):
+                        return subprocess.run(client + ['--server-port', str(port), *words],
+                                              capture_output=True, text=True, timeout=5)
+
+                    def pump():
+                        nonlocal timestamp
+                        timestamp = (timestamp + 1) & 0xffffffff
+                        payload = struct.pack('<5B3x3f', state, gait, 1, 0, 0, 1.5, 1.0, 1.0)
+                        udp.sendto(struct.pack('<HHI', 0x10, len(payload), timestamp) + payload,
+                                   ('127.0.0.1', state_port))
+                        while True:
+                            try:
+                                packet = udp.recv(1024)
+                            except BlockingIOError:
+                                break
+                            self.assertEqual(len(packet), 56)
+                            commands.append({'time': time.monotonic(), 'mode': packet[4], 'gait': packet[5],
+                                             'axes': struct.unpack_from('<6f', packet, 8)})
+                        time.sleep(.02)
+
+                    def wait_for(predicate, timeout=5):
+                        deadline = time.monotonic() + timeout
+                        while time.monotonic() < deadline:
+                            pump()
+                            if predicate():
+                                return
+                            self.assertIsNone(process.poll())
+                        log.flush()
+                        log.seek(0)
+                        self.fail('stand-spin behavior did not arrive:\n' + log.read())
+
+                    try:
+                        deadline = time.monotonic() + 8
+                        while True:
+                            try:
+                                with socket.create_connection(('127.0.0.1', port), timeout=.2) as conn:
+                                    self.assertIn(b'OK', conn.recv(1024))
+                                break
+                            except OSError:
+                                self.assertIsNone(process.poll())
+                                self.assertLess(time.monotonic(), deadline)
+                                time.sleep(.02)
+                        deadline = time.monotonic() + 5
+                        while True:
+                            pump()
+                            result = command('status')
+                            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            if 'connected=1' in result.stdout:
+                                break
+                            self.assertLess(time.monotonic(), deadline)
+                        self.assertIn('stand-spin', subprocess.run(client + ['--help'], capture_output=True,
+                                                                  text=True, timeout=5).stdout)
+                        self.assertIn('stand-spin', command('help').stdout)
+
+                        result = command('stand-spin')
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertIn('OK stand-spin started', result.stdout)
+                        wait_for(lambda: any(value['mode'] == 1 for value in commands))
+                        stand_index = next(index for index, value in enumerate(commands) if value['mode'] == 1)
+                        state = 6
+                        wait_for(lambda: any(value['mode'] == 6 and value['gait'] == 0
+                                             for value in commands[stand_index + 1:]))
+                        gait = 0
+                        wait_for(lambda: any(value['axes'][2] == 1.0 for value in commands))
+                        first_yaw = next(value['time'] for value in commands if value['axes'][2] == 1.0)
+                        wait_for(lambda: any(value['time'] > first_yaw and not any(value['axes'])
+                                             for value in commands), timeout=6)
+                        stopped = next(value['time'] for value in commands
+                                       if value['time'] > first_yaw and not any(value['axes']))
+                        self.assertGreaterEqual(stopped - first_yaw, 2.8)
+                        self.assertLess(stopped - first_yaw, 3.8)
+                        for value in commands:
+                            if any(value['axes']):
+                                self.assertEqual(value['axes'], (0.0, 0.0, 1.0, 0.0, 0.0, 0.0))
+                        self.assertFalse(any(value['mode'] == 3 for value in commands))
+
+                        second_start = len(commands)
+                        deadline = time.monotonic() + 3
+                        while True:
+                            result = command('stand-spin')
+                            if result.returncode == 0:
+                                break
+                            self.assertIn('stand-spin in progress', result.stdout)
+                            self.assertLess(time.monotonic(), deadline)
+                            pump()
+                        wait_for(lambda: any(value['axes'][2] == 1.0 for value in commands[second_start:]))
+                        second_yaw = next(value['time'] for value in commands[second_start:]
+                                          if value['axes'][2] == 1.0)
+                        self.assertEqual(command('status').returncode, 0)
+                        rejected = command('velocity', '0.1', '0', '0')
+                        self.assertNotEqual(rejected.returncode, 0)
+                        self.assertIn('stand-spin in progress', rejected.stdout)
+                        result = command('stop')
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        wait_for(lambda: any(value['time'] > second_yaw and not any(value['axes'])
+                                             for value in commands[second_start:]))
+                        stopped = next(value['time'] for value in commands[second_start:]
+                                       if value['time'] > second_yaw and not any(value['axes']))
+                        self.assertLess(stopped - second_yaw, 2.0)
+                        self.assertEqual(command('quit').returncode, 0)
+                        self.assertEqual(process.wait(timeout=5), 0)
+                        log.seek(0)
+                        output = log.read()
+                        self.assertIn('stand-spin: completed; velocity zero', output)
+                        self.assertIn('stand-spin: stopped', output)
                     finally:
                         if process.poll() is None:
                             process.terminate()

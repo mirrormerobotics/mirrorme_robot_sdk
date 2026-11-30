@@ -1,4 +1,6 @@
 """Verify the installed wheel exposes the public Python robot APIs."""
+import warnings
+
 import mirrorme_robot_sdk
 
 assert [(model.name, model.value) for model in mirrorme_robot_sdk.RobotModel] == [
@@ -33,6 +35,13 @@ assert hasattr(mirrorme_robot_sdk, "JointTemperature")
 assert hasattr(mirrorme_robot_sdk, "JointTemperatures")
 motion = mirrorme_robot_sdk.MotionLevelControl()
 assert not hasattr(motion, "setUpright")
+assert motion.setControlMode(mirrorme_robot_sdk.ControlMode.Unknown) is mirrorme_robot_sdk.ControlModeSwitchResult.InvalidMode
+assert motion.setControlMode(mirrorme_robot_sdk.ControlMode.Navigator) is mirrorme_robot_sdk.ControlModeSwitchResult.NotConnected
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    assert motion.setVelocityControlFlag(True) is None
+assert len(caught) == 1 and caught[0].category is DeprecationWarning
+assert "Deprecated" in motion.setVelocityControlFlag.__doc__
 assert mirrorme_robot_sdk.MotionGait.PoseTracking == 7
 assert mirrorme_robot_sdk.MotionGait.Tumbler == 11
 assert motion.setTumbler() is False

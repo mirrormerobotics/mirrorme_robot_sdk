@@ -14,6 +14,16 @@ class ControlMode(IntEnum):
     Navigator: int
 
 
+class ControlModeSwitchResult(IntEnum):
+    Success: int
+    Unsupported: int
+    InvalidMode: int
+    NotConnected: int
+    Rejected: int
+    Timeout: int
+    Busy: int
+
+
 class RobotModel(IntEnum):
     Unknown: int
     BPX: int
@@ -140,7 +150,10 @@ class RequestRobotState:
 
 class MotionLevelControl(RequestRobotState):
     def setMotionCommandRate(self, rate_hz: int) -> None: ...
-    def setVelocityControlFlag(self, enabled: bool) -> None: ...
+    def setControlMode(self, mode: int) -> ControlModeSwitchResult: ...
+    def setVelocityControlFlag(self, enabled: bool) -> None:
+        """Deprecated: use setControlMode(ControlMode.Navigator or ControlMode.RemoteControl)."""
+        ...
     def setZeroPositionsFlag(self) -> None: ...
     def setWalk(self) -> None: ...
     def setTrotRun(self) -> None: ...

@@ -14,6 +14,16 @@ enum class ControlMode : uint8_t {
     Navigator = 2,
 };
 
+enum class ControlModeSwitchResult : uint8_t {
+    Success = 0,
+    Unsupported = 1,
+    InvalidMode = 2,
+    NotConnected = 3,
+    Rejected = 4,
+    Timeout = 5,
+    Busy = 6,
+};
+
 enum class RobotModel : uint8_t {
     Unknown = 0,
     BPX = 1,

@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 
+from capability_wire import profile
 import test_python_robot_features as robot_features
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,8 +155,12 @@ class MotionLevelExamplesTest(unittest.TestCase):
         return commands
 
     @contextmanager
-    def example(self, command, model=3):
+    def example(self, command, model=3, control_mode_switch=False):
         self.configure(model)
+        if control_mode_switch:
+            capabilities = profile(count=12, product_model_type=model)
+            capabilities['supported'].append((3, 3, 0))
+            self.assertIsNone(self.ask({'capabilities': capabilities}))
         with tempfile.TemporaryDirectory() as directory:
             demo = Demo(self, command, directory)
             try:
@@ -247,6 +252,17 @@ class MotionLevelExamplesTest(unittest.TestCase):
                         self.assertIn('connection: stopped', demo.output)
                     self.assertFalse(demo.moving())
                     self.assert_walk_only(demo)
+
+    def test_demo_acquires_and_returns_velocity_source(self):
+        for command in self.commands():
+            with self.subTest(command=command), self.example(command, model=1, control_mode_switch=True) as demo:
+                demo.wait_yaw()
+                self.assertIn('velocity source: Navigator', demo.output)
+                demo.wait(lambda: any(value['mode'] == 3 for value in demo.commands), timeout=7)
+                demo.state = 0
+                demo.wait(lambda: demo.process.poll() is not None, allow_exit=True)
+                self.assertEqual(demo.process.returncode, 0, demo.output + demo.errors)
+                self.assertIn('velocity source: RemoteControl', demo.output)
 
     def test_walk_timeout_requires_feedback_even_while_packets_are_fresh(self):
         for command in self.commands():

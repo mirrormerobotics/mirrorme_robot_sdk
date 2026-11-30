@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-11-25
+
+### Added
+
+- Add explicit velocity-source switching for BPX and BPX-Pro in C++ and Python
+  via `setControlMode()`. With compatible firmware, the robot honors the last
+  successful App or SDK selection and requires a fresh SDK velocity command after
+  selecting `Navigator`.
+- Add the `stand-spin` command to the C++/Python server/client examples. The
+  command confirms stand-up and Walk feedback, rotates in place at 1.0 rad/s for
+  3 seconds, then stops while remaining standing; `stop` can cancel the sequence.
+
+### Changed
+
+- Route all velocity-source selection through `setControlMode()`. Ordinary
+  `setVelocity()` always sends absolute velocity values; normalized pose input
+  remains independent. Update the C++/Python examples and loopback coverage.
+
+### Deprecated
+
+- Deprecate C++/Python `setVelocityControlFlag(bool)`. The compatibility entry
+  retains its `void` / `None` return and routes `true` to `Navigator` and `false`
+  to `RemoteControl`; Python also emits `DeprecationWarning`. It no longer changes
+  packet value interpretation. Use `setControlMode()` to observe the switch result.
+
 ## [2.0.0] - 2026-11-04
 
 ### Added
@@ -307,8 +332,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Remove the checked-in 1.0.6 wheel set. Version 1.0.7 wheels checked into this
-  release cover Linux and Windows; macOS wheels remain available through the
-  configured CI build workflow rather than the repository wheelhouse.
+  release cover Linux and Windows.
 
 ## [1.0.6] - 2026-07-08
 
@@ -405,7 +429,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial Linux x86_64 and aarch64 shared libraries, CMake configuration, and
   C++ examples.
 
-[Unreleased]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/bca9363...HEAD
+[Unreleased]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.0.0...v2.2.0
 [1.0.11]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.10...v1.0.11
 [1.0.10]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.8...v1.0.9
@@ -413,4 +438,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.0.7]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/mirrormerobotics/bpx_sdk_open/releases/tag/v1.0.6
 [1.0.4]: https://github.com/mirrormerobotics/bpx_sdk_open/releases/tag/v1.0.4
-[2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/bca9363...HEAD
+[2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/cafa332...v2.0.0
