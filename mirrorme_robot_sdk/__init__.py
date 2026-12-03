@@ -62,6 +62,16 @@ class ControlMode(IntEnum):
     Navigator = _native.CONTROL_MODE_NAVIGATOR
 
 
+class ControlModeSwitchResult(IntEnum):
+    Success = _native.CONTROL_MODE_SWITCH_SUCCESS
+    Unsupported = _native.CONTROL_MODE_SWITCH_UNSUPPORTED
+    InvalidMode = _native.CONTROL_MODE_SWITCH_INVALID_MODE
+    NotConnected = _native.CONTROL_MODE_SWITCH_NOT_CONNECTED
+    Rejected = _native.CONTROL_MODE_SWITCH_REJECTED
+    Timeout = _native.CONTROL_MODE_SWITCH_TIMEOUT
+    Busy = _native.CONTROL_MODE_SWITCH_BUSY
+
+
 class RobotModel(IntEnum):
     Unknown = _native.ROBOT_MODEL_UNKNOWN
     BPX = _native.ROBOT_MODEL_BPX
@@ -74,6 +84,7 @@ class MotionState(IntEnum):
     StandingUp = _native.MOTION_STATE_STANDING_UP
     Passive = _native.MOTION_STATE_PASSIVE
     SitDown = _native.MOTION_STATE_SIT_DOWN
+    Developing = _native.MOTION_STATE_DEVELOPING
     Motion = _native.MOTION_STATE_MOTION
     ChargingSitDown = _native.MOTION_STATE_CHARGING_SIT_DOWN
 
@@ -145,4 +156,5 @@ __all__ = [
     "JointTemperature",
     "JointTemperatures",
     "ControlMode",
+    "ControlModeSwitchResult",
 ]

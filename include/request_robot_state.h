@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -231,6 +232,17 @@ protected:
     bool rejectBpwOperation(const char* operation) const;
 
 private:
+    friend class MotionLevelControl;
+    friend class JointLevelControl;
+    bool restartJointSubscription();
+    bool getMotionSample(MotionState& state, uint32_t& timestamp) const;
+    bool getBpwJointControlGrant(uint64_t& token, uint32_t& topology_revision) const;
+    void setControlModeStateHandler(std::function<void(ControlMode, uint32_t)> handler);
+    bool supportsControlModeSwitch() const;
+    ControlModeSwitchResult switchControlMode(
+        ControlMode mode,
+        const std::function<ControlModeSwitchResult()>& before_request);
+
     class Impl;
     std::unique_ptr<Impl> impl_;
 };

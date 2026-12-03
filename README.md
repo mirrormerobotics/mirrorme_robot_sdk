@@ -4,9 +4,9 @@
 
 MirrorMe Robot SDK provides C++ and Python interfaces for robot state queries, motion-level control, and joint-level control.
 
-SDK version: `2.0.0`
+SDK version: `2.2.1`
 
-Documentation updated: `2026-11-06`
+Documentation updated: `2026-12-02`
 
 The current BPX implementation offers three usage modes:
 
@@ -14,7 +14,7 @@ The current BPX implementation offers three usage modes:
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | State Query Layer    | Subscribes to and reads robot state only; does not send control commands. Suitable for telemetry and state monitoring.           |
 | Motion Control Layer | Sends high-level motion commands such as stand, sit, damping, and velocity control, while also reading robot state.              |
-| Joint Control Layer  | Sends 12-DOF joint target and torque feedforward commands directly, while reading both standard state and high-rate joint state. |
+| Joint Control Layer  | Sends full joint targets and feedforward torques for 12-axis BPX/BPX-Pro and 16-axis BPW. |
 
 The SDK interfaces and state fields are still in an early implementation stage. More APIs and readable robot state fields will be added over time.
 
@@ -29,7 +29,7 @@ that every model supports every API.
 | --- | --- | --- |
 | BPX (C2) | Model and serial-number queries | Existing motion APIs and 12-joint APIs; individual actions remain model-specific. |
 | BPX-Pro (C2) | Model and serial-number queries | Existing supported motion APIs and 12-joint APIs; bipedal upright/inverted stances are unavailable. |
-| BPW (A2) | Model and serial-number queries | Basic state, dynamic N-axis joint/temperature feedback, and motion control: stand, sit, damping, velocity, flat (`Walk=0`) and obstacle crossing (`Rough=16`). Joint-level control is unsupported. |
+| BPW (A2) | Model and serial-number queries | Basic state, dynamic N-axis joint/temperature feedback, and motion control: stand, sit, damping, velocity, flat (`Walk=0`) and obstacle crossing (`Rough=16`), plus 16-axis joint control. |
 
 The network defaults, motion states, gaits, velocity limits, state rates, and
 robot time-sync behavior below describe the current BPX-family protocol and the
@@ -76,15 +76,22 @@ position/velocity/torque getters return the actual N-axis list as described belo
 The new dynamic temperature APIs return per-joint records and never
 truncate BPW's 16 joints. Python `getMotorTemperature()` / `getDriverTemperature()`
 return a list of the actual joint count only when every corresponding
-reading is valid; use `getJointTemperatures()` to inspect partial records. `JointLevelControl.connect()` rejects BPW without
-starting joint-control/high-rate subscriptions or sending joint commands. All
-joint-level-specific methods remain unsupported. The existing `JOINT_COUNT=12`
+reading is valid; use `getJointTemperatures()` to inspect partial records. The existing `JOINT_COUNT=12`
 continues to describe the BPX joint interface.
 
 The server/client examples accept `gait walk` and `gait rough` on BPW and report
 `ERR unsupported on BPW` for unavailable actions. The state example reads
-dynamic joint state and temperature feedback and skips leg odometry; the joint-control example reports the unsupported model.
-The SDK version remains `2.0.0`. Legacy packet layouts are unchanged.
+dynamic joint state and temperature feedback and skips leg odometry.
+
+### Cross-model joint control
+
+Use `JointLevelControl` in C++ or Python. Once ready, `getJointCount()` returns 12 for BPX and BPX-Pro, or 16 for BPW. It returns zero while disconnected or negotiating. Joint control requires a recognized identity on each connection. Firmware without identity reporting cannot establish a joint-control session.
+
+With matching SDK and firmware versions, BPW provides 16-axis joint control by default in both App and keyboard modes. Wait for `isConnected()` and `MotionState.Developing` (C++ `MotionState::Developing`), then send the first frame with `setZeroJointCommand()`. Read feedback with `getJointStates()` and periodically call `setJointCommand(kp, position, kd, velocity, feedforward)`. All five sequences must match the active joint count. A size mismatch returns false. Success indicates local transmission. After automatic reconnection, explicitly call `recoverJointControl()`, then read measured joint positions and initialize new targets.
+
+BPW uses front left, front right, hind left and hind right order, with hip roll, hip pitch, knee and wheel on each leg. Wheels use velocity control and require zero position target and kp. Maximum leg kp is 500 and maximum kd is 50 on all axes. Leg and wheel torque limits are 90 and 40 N·m respectively.
+
+Both joint examples select the action automatically. On BPW, starting the example from the folded resting pose moves the robot: the 12 leg joints rise for 3 s, hold for 2 s and lower for 3 s before torque is released. All four wheels have zero target velocity throughout. BPX/BPX-Pro run their 12-axis pose sequence. [Python example](example/joint_level_control_example.py) · [C++ example](example/joint_level_control_example.cpp)
 
 ### Dynamic N-axis joint position, velocity and torque
 
@@ -147,8 +154,7 @@ Only identified BPX/BPX-Pro may fall back to legacy 12-axis joint feedback when 
 firmware does not support the new joint-state extension (`topology_revision=0`).
 BPW/unknown products require firmware support for dynamic joint-state feedback.
 When dynamic feedback is supported, missing, incomplete, stale or invalid data
-returns unavailable rather than legacy feedback. Reconnection clears cached snapshots. Joint-level
-control and leg odometry remain unsupported on BPW.
+returns unavailable rather than legacy feedback. Reconnection clears cached snapshots. Leg odometry is unavailable on BPW.
 
 ### Dynamic joint temperatures
 
@@ -202,7 +208,7 @@ Reconnection clears cached temperature snapshots.
 
 The dynamic APIs require matching headers, native libraries and Python bindings.
 When building bindings or wheels, rebuild the native libraries from the same source
-revision on each target platform. The SDK version remains `2.0.0`.
+revision on each target platform.
 
 ## Before You Start
 
@@ -265,14 +271,7 @@ mirrorme_robot_sdk/
     build_macos_wheels.sh
     build_windows_wheels.ps1
     cibuildwheel-cp38.toml
-  testcase/
-    CMakeLists.txt
-    motion_level_control_gait_test.cpp
     python_api_smoke_test.py
-    state_upload_rate_test.py
-    tcp_reconnect_monitor.py
-    tcp_reconnect_monitor_example.cpp
-  tests/
   wheelhouse/
 ```
 
@@ -316,6 +315,7 @@ Motion state `mirrorme_robot_sdk::MotionState`:
 | `Passive`    | `2`       | Passive mode.            |
 | `SitDown`    | `3`       | Lying down in progress.  |
 | `Motion`     | `6`       | In motion.               |
+| `Developing` | `7` | SDK joint control active. |
 | `ChargingSitDown` | `24` | Charging sit-down in progress. |
 
 Gait `mirrorme_robot_sdk::MotionGait`:
@@ -401,12 +401,12 @@ limits; the preceding table describes BPX-family policies.
 
 #### `Walk` Start Threshold
 
-Call `setVelocityControlFlag(true)` before using
-`MotionLevelControl::setVelocity(x, y, yaw)` for absolute velocities.
-`setVelocity()` does not enable this mode automatically.
+`MotionLevelControl::setVelocity(x, y, yaw)` always sends absolute velocity values;
+no packet-flag setup is required. Select `Navigator` as described in
+[Switch the velocity source](#switch-the-velocity-source) before sending SDK walking
+velocity on compatible BPX/BPX-Pro firmware.
 
 ```cpp
-motion.setVelocityControlFlag(true);
 motion.setVelocity(0.3f, 0.0f, 0.0f);
 ```
 
@@ -463,7 +463,11 @@ if (!robot_state.connect()) {
 
 `connect()` starts a desired connection. If the robot is temporarily unavailable, the SDK reconnects in the background with bounded backoff from 100 ms to 2 s; use `isConnected()` for the live TCP state. The connection is reported live only after the first complete robot response. A bounded response deadline also discards a half-open socket and starts reconnection when Wi-Fi loss, power loss, or a hard robot reboot produces no TCP FIN/RST. Explicit `disconnect()`, object destruction, or process exit stops all retries. Every confirmed connection and background reconnection automatically sends one time-sync request on the active TCP session. Reconnection never restores a pre-disconnect non-zero motion or joint target.
 
-Each new motion-control TCP session first sends a complete zero command. The application must explicitly call a new motion-control API after that baseline before a non-zero target can resume. Joint control never replays the old frame after reconnect: call `setJointCommand()` with a new complete frame (or `setZeroJointCommand()`) first; partial joint setters return `false` until then.
+Each new motion-control TCP session first sends a complete zero command. The application must explicitly call a new motion-control API after that baseline before a non-zero target can resume. BPX/BPX-Pro check every field before sending a full or partial joint command. Values must be finite, with Kp in [0, 500], Kd in [0, 50], position within ±4 rad, velocity within ±20 rad/s and feedforward torque within the limit for that axis. An invalid update returns false and the next partial update uses the last successfully sent frame. After an automatic reconnect, joint clients block commands. Stop the command loop, wait for `isConnected()`, then explicitly call `recoverJointControl(timeout_ms)` when ready (default 6000 ms). It waits for fresh feedback. On all three models a joint command timeout revokes control even if TCP stays connected. Stop the command loop and call `recoverJointControl()`. It requests a new subscription in Idle when needed. The controller requires a zero frame before accepting further targets. Success confirms Developing and local transmission of a zero frame. On failure commands remain blocked. The caller may retry after interlocks clear.
+
+With matching firmware, the IN2 charging interlock blocks joint control on BPX, BPX-Pro and BPW even if TCP reconnects. A joint subscription established during charging must be renewed. After unplugging and waiting for Idle, call `recoverJointControl()` to restore joint control, then read joint positions and generate new targets. If charging blocked a stand request, send a fresh `setStandUp()` after unplugging.
+
+All three clients report the first state feedback UDP packet, an interruption and resumed feedback on standard error. During an active TCP subscription, one warning is emitted after the longer of one second or three negotiated upload periods without a valid packet. The messages include the local port and elapsed time. Joint clients also log why the joint client requests a new subscription and the outcome of each explicit recovery, including the session, axis count, last observed motion state and elapsed time.
 
 Each ordinary state group keeps its native cap, so its effective rate is `min(requested rate, native cap)`: joints 1000 Hz, IMU 200 Hz, leg odometry 50 Hz, motion state 10 Hz, and battery/temperature 1 Hz. The joint-control `HighRate` channel is independent of this setting. Command-line examples accept the same setting through `--state-rate 50`.
 
@@ -561,12 +565,7 @@ are retained so newer firmware values remain visible.
 These examples demonstrate business reads rather than repeating every `Value` /
 `Array` wrapper or deprecated overload. Exact `Array<N>` sizing, deprecation
 compiler diagnostics, stale or invalid data rejection and other API boundaries
-belong to separate checks. [Example behavior tests](tests/test_request_robot_state_examples.py)
-run the real C++/Python processes against loopback peers, checking complete BPX
-feedback, BPW 16-axis partial readings, future 64-axis feedback, disconnect/reconnect
-and SIGTERM. Set `MIRRORME_ROBOT_SDK_EXAMPLE_BUILD=build` when running pytest
-to include the compiled C++ examples. [Joint-state](tests/test_python_joint_states.py) and
-[temperature](tests/test_python_capabilities.py) tests validate the underlying dynamic APIs.
+belong to separate checks.
 
 
 ### Robot Serial Number and Model (C++)
@@ -643,7 +642,8 @@ Control APIs:
 | API                                        | Description                                                                            |
 | ------------------------------------------ | -------------------------------------------------------------------------------------- |
 | `setMotionCommandRate(uint16_t rate_hz)`   | Sets the periodic command send rate.                                                   |
-| `setVelocityControlFlag(bool enabled)`     | Enables or disables the velocity control flag in outgoing packets.                     |
+| `setControlMode(ControlMode mode)` | Requests `RemoteControl` or `Navigator` on the active motion connection. Returns `ControlModeSwitchResult`. |
+| `setVelocityControlFlag(bool enabled)`     | Deprecated: `true` selects `Navigator`, `false` selects `RemoteControl`; returns no switch result. |
 | `setZeroPositionsFlag()` | Requests zero-position preparation for BPX/BPX-Pro; rejected on an identified BPW. |
 | `setWalk()`                                | Switches to normal walking gait; flat on BPW. |
 | `setTrotRun()` | Selects the existing BPX-Pro jogging gait (`TrotRun=15`); unsupported on BPW. |
@@ -700,7 +700,64 @@ The C++ and Python motion demos identify the product before requesting zero-posi
 preparation on BPX/BPX-Pro; BPW skips this request. The SDK also rejects the request
 when the connected product is identified as BPW.
 
+### Switch the velocity source
+
+Compatible BPX and BPX-Pro firmware provides explicit velocity-source switching.
+New and reconnected motion sessions using an SDK that supports this feature start in
+`RemoteControl`. Older SDKs retain the existing connection behavior.
+The App and SDK can both select `RemoteControl` or `Navigator`. The robot uses the
+last successful selection. Selecting `Navigator` requires an active motion session.
+The robot can reject a switch to `Navigator` while a control lock, the charging
+interlock, or an emergency stop is active.
+
+With the updated motion controller, a gap of 200 ms (default) in valid SDK velocity packets returns control to `RemoteControl`, even while TCP remains connected. To resume, explicitly select `Navigator` again, wait for success, and submit a new velocity.
+
+A new `Navigator` selection starts a new velocity generation. After the
+SDK request succeeds, or after the SDK receives the App's selection in feedback,
+call `setVelocity()` with a fresh command. The robot holds zero velocity until the SDK
+sends a command for this selection. `getControlMode()` reports the current source.
+
+C++ request on an established motion connection:
+
+```cpp
+// After motion.connect() and once motion.isConnected() is true.
+const auto result = motion.setControlMode(mirrorme_robot_sdk::ControlMode::Navigator);
+if (result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+    return 1;
+}
+```
+
+Python uses the same method name and returns a `ControlModeSwitchResult` value:
+
+```python
+from mirrorme_robot_sdk import ControlMode, ControlModeSwitchResult
+
+# After motion.connect() and once motion.isConnected() is true.
+result = motion.setControlMode(ControlMode.Navigator)
+if result != ControlModeSwitchResult.Success:
+    raise RuntimeError(f"Velocity-source request returned {result.name}")
+```
+
+| Result | Meaning |
+| --- | --- |
+| `Success = 0` | The robot confirmed the requested source. |
+| `Unsupported = 1` | The device or firmware does not support explicit velocity-source switching. |
+| `InvalidMode = 2` | The requested mode cannot be selected. |
+| `NotConnected = 3` | The active SDK motion session is unavailable. |
+| `Rejected = 4` | The robot declined the request, for example while a control lock is active. |
+| `Timeout = 5` | The result could not be confirmed before the deadline. Read `getControlMode()` for subsequent state. |
+| `Busy = 6` | A source switch is already pending. |
+
+`setVelocityControlFlag(bool)` is deprecated in C++ and Python. It retains its
+`void` / `None` return and routes `true` to `Navigator` and `false` to
+`RemoteControl`; Python emits `DeprecationWarning`. It no longer controls packet
+value interpretation. Use `setControlMode()` for new code so failures are visible.
+
 ### Motion demo sequence
+
+The direct C++ and Python examples request `Navigator` before the demo.
+They start the demo only after confirmation. An unsupported or rejected request ends the demo.
+After the robot has sat down, the examples return control to `RemoteControl`.
 
 [C++](example/motion_level_control_example.cpp) and
 [Python](example/motion_level_control_example.py) use the same sequence:
@@ -727,7 +784,7 @@ it does not resume the sequence after an SDK reconnection.
 
 Ctrl+C or POSIX SIGTERM requests a clean exit. Cleanup attempts zero velocity only
 in the Walk/yaw/zero-velocity phases while still connected. After entering sit-down,
-the example's cleanup only calls `disconnect()`; it does not call `setVelocity()` again.
+the example ends the motion session with `disconnect()`.
 These readiness and transition waits belong to the demo. SDK `connect()` starts
 a desired connection; the demo separately confirms readiness.
 
@@ -738,10 +795,10 @@ BPX and BPX-Pro support `setPoseTracking()` while already in `MotionState::Motio
 
 `setPose(x, y, z, r)` accepts four finite normalized values in `[-1, 1]` in both C++ and Python; `r` is the yaw input. These are not pose values in meters or radians.
 
-- `setPose()` always uses normalized control without changing the velocity-control preference set for ordinary motion. Calling `setVelocityControlFlag(false)` first is unnecessary.
+- `setPose()` always uses normalized control and does not change the selected velocity source. No velocity-control flag setup is needed.
 - It returns `false` for invalid values, an unavailable connection, or unless pose tracking was selected in the current connection and no other gait has since been selected. Rejected input preserves the last valid command. Python raises `TypeError` for incorrect argument counts or types.
 - The SDK periodically resends the latest input until replaced. `setPose()` does not wait for gait feedback. Use it for pose input and use `setVelocity()` for walking velocity.
-- `setPose(0, 0, 0, 0)` requests neutral input. Leaving pose tracking with `setWalk()` or another gait selector clears all six axes and restores the previous velocity-control preference. Wait for gait feedback before sending nonzero walking velocity.
+- `setPose(0, 0, 0, 0)` requests neutral input. Leaving pose tracking with `setWalk()` or another gait selector clears all six axes; the next `setVelocity()` uses absolute velocity values. Wait for gait feedback before sending nonzero walking velocity.
 - Disconnect clears all six axes. Select pose tracking again after reconnecting.
 
 Complete examples: [C++](example/pose_tracking_example.cpp), [Python](example/pose_tracking_example.py). The bundled Linux x86_64/aarch64, Windows x86_64, and macOS arm64 libraries include these APIs.
@@ -770,11 +827,13 @@ Header: `include/joint_level_control.h`
 
 Class: `mirrorme_robot_sdk::JointLevelControl`
 
+On BPX, BPX-Pro and BPW, the updated controller defaults to 1000 ms for the first valid joint command and 200 ms between subsequent valid commands. A command timeout clears the target and switches to `JointDamping`.
+
 This layer sends joint control commands directly. It also inherits all state query APIs from `RequestRobotState`, so applications can send joint targets and read robot state in the same loop.
 
 A wired connection is recommended for joint-level development.
 
-When the robot is in `DevelopingState`, high-rate joint state is uploaded through the joint state channel. `JointLevelControl` receives this stream in the background and exposes the latest packets through `HighRate` APIs.
+On BPX/BPX-Pro in `DevelopingState`, high-rate joint state is uploaded through the joint state channel. `JointLevelControl` receives this stream in the background and exposes the latest packets through `HighRate` APIs.
 
 The joint control model is:
 
@@ -783,6 +842,8 @@ torque = kp * (target_position - current_position)
        + kd * (target_velocity - current_velocity)
        + torque_feed_forward
 ```
+
+With the updated controller, the magnitude limits for both feedforward and estimated total torque on BPX-Pro are 33 N·m for hip roll and pitch and 50 N·m for the knee on each leg. BPX uses 30 N·m on each axis. An over-limit target rejects the entire frame. If changing feedback makes an active target unsafe, the controller clears it and enters joint damping.
 
 Connection and setup:
 
@@ -798,16 +859,17 @@ if (!joint.connect()) {
 }
 ```
 
-Control APIs:
+Use `getJointCount()` to size a full frame and `getJointStates()` to read feedback on all three models. The five partial setters below apply to BPX/BPX-Pro after a full frame has been sent.
 
 | API                                      | Description                                |
 | ---------------------------------------- | ------------------------------------------ |
-| `setJointCommand(kp, pos, kd, vel, tff)` | Sends a full 12-DOF joint command.         |
+| `setJointCommand(kp, pos, kd, vel, tff)` | Sends a full frame of 12 or 16 joints.         |
 | `setJointKp(kp)`                         | Updates and sends joint `kp`.              |
 | `setJointPosition(pos)`                  | Updates and sends target joint positions.  |
 | `setJointKd(kd)`                         | Updates and sends joint `kd`.              |
 | `setJointVelocity(vel)`                  | Updates and sends target joint velocities. |
 | `setJointTorqueFeedForward(tff)`         | Updates and sends feedforward torques.     |
+| `recoverJointControl(timeout_ms = 6000)` | Explicitly recover a connected joint client. Returns a boolean. |
 | `setZeroJointCommand()`                  | Sends a zeroed joint command.              |
 
 High-rate state APIs:
@@ -824,7 +886,7 @@ High-rate state APIs:
 | `getJointStateTimestampHighRate(float*)` | Timestamp carried by the latest high-rate packet.         |
 | `getJointStateSeqHighRate(uint32_t*)`    | Sequence number of the latest high-rate packet.           |
 
-`example/joint_level_control_example.cpp` demonstrates how to send joint commands and periodically print motion state, gait, battery level, IMU RPY, and high-rate position, velocity, and torque for the first six joints.
+On BPX/BPX-Pro, `example/joint_level_control_example.cpp` demonstrates how to send joint commands and periodically print motion state, gait, battery level, IMU RPY, and high-rate position, velocity, and torque for the first six joints.
 
 ## Naming and Migration to 2.0.0
 
@@ -1139,14 +1201,13 @@ if motion.getCurrentGait() == mirrorme_robot_sdk.MotionGait.Tumbler:
 ```
 
 Python method names match the C++ SDK. Read APIs return a
-`list`, `dict`, `int`, or `float` on success, and `None` when no valid data has been received yet. `getLegOdom()` returns a dict with `velocity_body`, `position`, `orientation`, and `angular_velocity` lists. Joint control APIs accept Python sequences with exactly 12 numbers:
+`list`, `dict`, `int`, or `float` on success, and `None` when no valid data has been received yet. `getLegOdom()` returns a dict with `velocity_body`, `position`, `orientation`, and `angular_velocity` lists. Each sequence in a full frame takes one value per joint. For a connected client in Developing state:
 
 ```python
-joint = mirrorme_robot_sdk.JointLevelControl()
-zeros = [0.0] * mirrorme_robot_sdk.JOINT_COUNT
-kp = [100.0] * mirrorme_robot_sdk.JOINT_COUNT
-kd = [2.0] * mirrorme_robot_sdk.JOINT_COUNT
-joint.setJointCommand(kp, zeros, kd, zeros, zeros)
+count = joint.getJointCount()
+if count and joint.setZeroJointCommand():
+    zeros = [0.0] * count
+    joint.setJointCommand(zeros, zeros, zeros, zeros, zeros)
 ```
 
 Examples:
@@ -1189,7 +1250,15 @@ example command (limits `[2.5, 0.5, 2.0]`).
 On BPW, use `gait walk` for flat and `gait rough` for obstacle crossing; unsupported
 actions return an error. On other models, `gait rough` reports unsupported.
 
-Commands include `zero`, `stand`, `tumbler`, `sit`, `charging-sit`, `damping`, `stop`, `velocity X Y YAW`, `velocity-control on|off`, and `gait NAME`. For BPX, `jump up|front|back|left|right` selects the five jump directions. Available actions depend on the robot model. Use the client’s `-h`/`--help` to view all commands without connecting. While connected, use `help` to list commands and gait/jump choices; `quit` (or `shutdown`) stops the server. An `OK` response means the server handled the command, not that the robot completed the action.
+Commands include `zero`, `stand`, `stand-spin`, `tumbler`, `sit`, `charging-sit`, `damping`, `stop`, `velocity X Y YAW`, `velocity-control on|off`, and `gait NAME`. For BPX, `jump up|front|back|left|right` selects the five jump directions. Available actions depend on the robot model. Use the client’s `-h`/`--help` to view all commands without connecting. While connected, use `help` to list commands and gait/jump choices; `quit` (or `shutdown`) stops the server. An `OK` response means the server handled the command, not that the robot completed the action.
+`velocity-control on` requests `Navigator` and returns `OK` only after the robot accepts the request, including when `Navigator` is already selected. Send a fresh `velocity` command after each successful request. `velocity` sends absolute velocity values only when the robot reports `Navigator`. Firmware without velocity-source feedback cannot use these commands. `velocity-control off` selects `RemoteControl`. `stop` sends zero velocity before selecting `RemoteControl`.
+
+`stand-spin` starts an asynchronous stand-up and in-place rotation sequence. It waits for fresh `Motion` and `Walk` feedback, commands yaw at `1.0 rad/s` for 3 seconds, then commands zero velocity and remains standing. While it is active, other motion commands are rejected; `status` remains available and `stop` cancels the sequence. The server starts the action only after the robot confirms `Navigator`, and restores `RemoteControl` afterwards. Stand-up and Walk confirmation each time out after 10 seconds; connection loss or motion feedback stalled for 1 second stops the sequence and is logged by the server.
+
+```bash
+./build/motion_level_control_client_example stand-spin
+python3 example/motion_level_control_client_example.py stand-spin
+```
 
 `charging-sit` calls `setChargingSitDown()` in both server implementations.
 Query `status` to read `motion_state=24(ChargingSitDown)` while executing,

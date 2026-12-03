@@ -9,6 +9,53 @@
 
 ## [未发布]
 
+## [2.2.1] - 2026-12-03
+
+### 修复
+
+- BPX/BPX-Pro 关节控制在发送前检查增益、位置、速度和各轴前馈力矩限位。完整指令或局部更新越界时，保留上次成功发送的指令。
+- 直连运动示例在确认 Navigator 控制权后才开始运动。弃用的 C++ 速度标志接口与 Python 一样执行控制源切换。
+- C++ 和 Python 运动服务仅在确认 Navigator 控制权后接受普通 `velocity` 命令。
+- C++ 和 Python 运动服务示例会向机器人确认每条 `velocity-control on` 请求。即使此前处于 Navigator，充电联锁生效时也会返回拒绝。
+- 使用配套固件时，BPX、BPX-Pro 和 BPW 解除充电联锁后可显式调用 `recoverJointControl()` 恢复关节直控。拔出充电器后可发送新的起立指令。
+
+### 新增
+
+- 关节客户端自动重连后需要显式调用 `recoverJointControl()`。三种机型的关节指令超时后，SDK 也支持在 Idle 重新订阅，发送零帧后继续下发目标。
+- 三层客户端均记录状态反馈 UDP 的断流、恢复，以及关节直控恢复的结果。
+- 关节控制示例识别到 BPW 后，通过完整的 16 轴指令自动起立、保持站姿，再缓慢趴下。
+- Linux、Windows 和 macOS 上的 C++ 和 Python 客户端均可通过 `JointLevelControl` 控制 BPX/BPX-Pro 的 12 轴和 BPW 的 16 轴。BPW 需要配套的运控固件。
+
+### 变更
+
+- 同步更新 2.2.1 对应的 Linux x86_64/aarch64、Windows x86_64 和 macOS arm64 预编译 SDK 库、Python 绑定、类型存根、示例及全平台预编译 wheel（CPython 3.8–3.15）。
+
+## 2.2.0 - 2026-11-25
+
+### 新增
+
+- C++/Python server/client 示例新增 `stand-spin` 命令：确认起立与 Walk 反馈后，
+  以 1.0 rad/s 原地转圈 3 秒，随后零速并保持站立；可用 `stop` 中止组合动作。
+
+### 变更
+
+- 速度源切换统一通过 `setControlMode()`。普通 `setVelocity()` 始终发送绝对速度值，
+  归一化姿态输入保持独立；同步更新 C++/Python 示例与回环测试。
+
+### 已弃用
+
+- 弃用 C++/Python `setVelocityControlFlag(bool)`。兼容入口保留 `void` / `None` 返回，
+  `true` 路由到 `Navigator`，`false` 路由到 `RemoteControl`；Python 同时发出
+  `DeprecationWarning`。该接口不再改变报文数值解释；需要获取切换结果时使用
+  `setControlMode()`。
+
+## 2.1.0 - 2026-11-20
+
+### 新增
+
+- C++ 与 Python 新增 BPX、BPX-Pro 的显式速度源切换。使用配套固件时，以设备最后成功
+  处理的 App 或 SDK 请求为准，切换到 Navigator 后需要新的 SDK 速度指令。
+
 ## [2.0.0] - 2026-11-04
 
 ### 新增
@@ -339,7 +386,9 @@
 - 首次提供用于机器人状态查询、运动级控制和关节级控制的 C++ SDK。
 - 首次提供 Linux x86_64 和 aarch64 共享库、CMake 配置及 C++ 示例。
 
-[未发布]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/bca9363...HEAD
+[未发布]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.0.0...v2.2.1
+[2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/cafa332...v2.0.0
 [1.0.11]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.10...v1.0.11
 [1.0.10]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.8...v1.0.9
@@ -347,4 +396,3 @@
 [1.0.7]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/mirrormerobotics/bpx_sdk_open/releases/tag/v1.0.6
 [1.0.4]: https://github.com/mirrormerobotics/bpx_sdk_open/releases/tag/v1.0.4
-[2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/bca9363...HEAD

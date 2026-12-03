@@ -4,6 +4,7 @@ from datetime import datetime
 import socket
 import sys
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -37,8 +38,8 @@ def parse_args():
     parser = argparse.ArgumentParser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "Commands: zero, stand, tumbler, sit, charging-sit, damping, stop, status,\n"
-            "          velocity X Y YAW, velocity-control on|off,\n"
+            "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status,\n"
+            "          velocity X Y YAW (requires Navigator), velocity-control on|off,\n"
             "          gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip,\n"
             "          jump up|front|back|left|right, quit"
         ),
@@ -103,7 +104,155 @@ def print_telemetry_loop(motion, sdk_lock, stop_event):
         stop_event.wait(1.0)
 
 
-def execute_command(motion, sdk_lock, line):
+class StandSpinAction:
+    def __init__(self, motion, sdk_lock):
+        self.motion = motion
+        self.sdk_lock = sdk_lock
+        self.worker = None
+        self.active = threading.Event()
+        self.cancel_requested = threading.Event()
+
+    def start(self):
+        if self.active.is_set():
+            return "stand-spin already in progress"
+        if not self.motion.isConnected():
+            return "stand-spin requires an active robot connection"
+        if self.motion.getRobotModel() not in (
+                mirrorme_robot_sdk.RobotModel.BPX,
+                mirrorme_robot_sdk.RobotModel.BPXPro,
+                mirrorme_robot_sdk.RobotModel.BPW):
+            return "stand-spin requires an identified robot model"
+        if (self.motion.getMotionStateTimestamp() is None or
+                self.motion.getCurrentMotionState() is None or
+                self.motion.getCurrentGait() is None):
+            return "stand-spin requires motion state and gait feedback"
+        if self.worker is not None:
+            self.worker.join()
+        self.cancel_requested.clear()
+        self.active.set()
+        self.worker = threading.Thread(target=self.run, name="stand-spin", daemon=True)
+        self.worker.start()
+        return None
+
+    def cancel(self):
+        self.cancel_requested.set()
+
+    def finish(self):
+        self.cancel()
+        if self.worker is not None:
+            self.worker.join()
+
+    def run(self):
+        phase = "stand-up"
+        phase_started = time.monotonic()
+        last_feedback_change = phase_started
+        last_timestamp = None
+        phase_baseline = None
+        phase_command_sent = False
+        yaw_started = None
+        velocity_phase = False
+        navigator_selected = False
+        completed = False
+        failure = None
+
+        while not self.cancel_requested.is_set():
+            with self.sdk_lock:
+                now = time.monotonic()
+                if not self.motion.isConnected():
+                    failure = "connection lost"
+                    break
+                timestamp = self.motion.getMotionStateTimestamp()
+                state = self.motion.getCurrentMotionState()
+                gait = self.motion.getCurrentGait()
+                if timestamp is None or state is None or gait is None:
+                    failure = "motion feedback unavailable"
+                    break
+                if last_timestamp is None:
+                    last_timestamp = timestamp
+                    phase_baseline = timestamp
+                    result = self.motion.setControlMode(mirrorme_robot_sdk.ControlMode.Navigator)
+                    if result == mirrorme_robot_sdk.ControlModeSwitchResult.Success:
+                        navigator_selected = True
+                        print("stand-spin velocity source: Navigator", flush=True)
+                    else:
+                        failure = f"Navigator velocity source request failed (result={int(result)})"
+                        break
+                    print("stand-spin phase: stand-up", flush=True)
+                motion_progressed = timestamp != last_timestamp
+                if motion_progressed:
+                    last_timestamp = timestamp
+                    last_feedback_change = now
+                if now - last_feedback_change >= 1.0:
+                    failure = "motion feedback timeout"
+                    break
+                fresh = motion_progressed and phase_command_sent and timestamp != phase_baseline
+
+                if phase == "stand-up":
+                    if now - phase_started >= 10.0:
+                        failure = "stand-up timeout"
+                        break
+                    if not self.motion.setStandUp():
+                        failure = "failed to send stand-up command"
+                        break
+                    if not phase_command_sent:
+                        phase_baseline = self.motion.getMotionStateTimestamp()
+                        phase_command_sent = True
+                    elif fresh and state == mirrorme_robot_sdk.MotionState.Motion:
+                        velocity_phase = True
+                        phase = "walk"
+                        phase_started = now
+                        phase_baseline = timestamp
+                        phase_command_sent = False
+                        print("stand-spin phase: walk; waiting for fresh Walk feedback", flush=True)
+                elif phase == "walk":
+                    if now - phase_started >= 10.0:
+                        failure = "walk gait timeout"
+                        break
+                    self.motion.setWalk()
+                    if not self.motion.setVelocity(0.0, 0.0, 0.0):
+                        failure = "failed to send walk zero velocity command"
+                        break
+                    if not phase_command_sent:
+                        phase_baseline = self.motion.getMotionStateTimestamp()
+                        phase_command_sent = True
+                    elif (fresh and state == mirrorme_robot_sdk.MotionState.Motion and
+                          gait == mirrorme_robot_sdk.MotionGait.Walk):
+                        phase = "yaw"
+                        phase_started = now
+                        phase_baseline = timestamp
+                        phase_command_sent = False
+                        print("stand-spin phase: yaw at 1.0 rad/s for 3 seconds", flush=True)
+                else:
+                    if yaw_started is not None and now - yaw_started >= 3.0:
+                        if not self.motion.setVelocity(0.0, 0.0, 0.0):
+                            failure = "failed to send zero velocity command"
+                            break
+                        completed = True
+                        break
+                    if not self.motion.setVelocity(0.0, 0.0, 1.0):
+                        failure = "failed to send yaw velocity command"
+                        break
+                    if yaw_started is None:
+                        yaw_started = now
+            self.cancel_requested.wait(0.02)
+
+        with self.sdk_lock:
+            if velocity_phase and self.motion.isConnected():
+                self.motion.setVelocity(0.0, 0.0, 0.0)
+            if navigator_selected and self.motion.isConnected():
+                result = self.motion.setControlMode(mirrorme_robot_sdk.ControlMode.RemoteControl)
+                if result != mirrorme_robot_sdk.ControlModeSwitchResult.Success and failure is None:
+                    failure = f"failed to restore RemoteControl velocity source (result={int(result)})"
+        if failure is not None:
+            print(f"stand-spin: {failure}", file=sys.stderr, flush=True)
+        elif self.cancel_requested.is_set():
+            print("stand-spin: stopped", flush=True)
+        elif completed:
+            print("stand-spin: completed; velocity zero", flush=True)
+        self.active.clear()
+
+
+def execute_command(motion, sdk_lock, stand_spin, line):
     words = line.strip().split()
     if not words:
         return "ERR empty command", False
@@ -111,16 +260,31 @@ def execute_command(motion, sdk_lock, line):
     command = words[0]
     if command == "help":
         return (
-            "OK commands: zero, stand, tumbler, sit, charging-sit, damping, stop, status, "
-            "velocity X Y YAW, velocity-control on|off, gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown",
+            "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status, "
+            "velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown",
             False,
         )
 
+    if command in ("stop", "quit", "shutdown"):
+        stand_spin.cancel()
     with sdk_lock:
-        return execute_motion_command(motion, words)
+        if stand_spin.active.is_set() and command not in ("stop", "status", "quit", "shutdown"):
+            return "ERR stand-spin in progress; use stop to cancel", False
+        return execute_motion_command(motion, words, stand_spin)
 
 
-def execute_motion_command(motion, words):
+def select_control_mode(motion, mode):
+    # Request Navigator again so the robot can check its current interlocks.
+    if mode == mirrorme_robot_sdk.ControlMode.RemoteControl and motion.getControlMode() == mode:
+        return mirrorme_robot_sdk.ControlModeSwitchResult.Success
+    return motion.setControlMode(mode)
+
+
+def velocity_source_error(mode, result):
+    return f"ERR {mode.name} velocity source request failed (result={int(result)})"
+
+
+def execute_motion_command(motion, words, stand_spin):
     command = words[0]
     if motion.getRobotModel() == mirrorme_robot_sdk.RobotModel.BPW and (
             command in ("zero", "tumbler", "charging-sit", "jump") or
@@ -131,6 +295,11 @@ def execute_motion_command(motion, words):
         return "OK zero-position flag sent", False
     if command == "stand":
         return ("OK stand command sent" if motion.setStandUp() else "ERR stand command failed"), False
+    if command == "stand-spin":
+        if len(words) != 1:
+            return "ERR usage: stand-spin", False
+        error = stand_spin.start()
+        return ("OK stand-spin started" if error is None else f"ERR {error}"), False
     if command == "tumbler":
         return ("OK tumbler command sent" if motion.setTumbler() else "ERR tumbler command failed"), False
     if command == "sit":
@@ -141,9 +310,15 @@ def execute_motion_command(motion, words):
     if command == "damping":
         return ("OK damping command sent" if motion.setDamping() else "ERR damping command failed"), False
     if command == "stop":
-        ok = motion.setVelocity(0.0, 0.0, 0.0)
-        motion.setVelocityControlFlag(False)
-        return ("OK velocity stopped" if ok else "ERR stop command failed"), False
+        mode = mirrorme_robot_sdk.ControlMode.RemoteControl
+        sdk_inactive = motion.isConnected() and motion.getControlMode() == mode
+        ok = sdk_inactive or motion.setVelocity(0.0, 0.0, 0.0)
+        source_result = select_control_mode(motion, mode)
+        if not ok:
+            return "ERR stop command failed", False
+        if source_result != mirrorme_robot_sdk.ControlModeSwitchResult.Success:
+            return velocity_source_error(mode, source_result), False
+        return "OK velocity stopped", False
     if command == "status":
         return status_line(motion), False
     if command == "velocity":
@@ -155,12 +330,17 @@ def execute_motion_command(motion, words):
             return "ERR velocity values must be numbers", False
         if not all(math.isfinite(value) for value in (x, y, yaw)):
             return "ERR velocity values must be finite numbers", False
-        motion.setVelocityControlFlag(True)
+        if motion.getControlMode() != mirrorme_robot_sdk.ControlMode.Navigator:
+            return "ERR velocity requires Navigator; use velocity-control on", False
         return ("OK velocity command sent" if motion.setVelocity(x, y, yaw) else "ERR velocity command failed"), False
     if command == "velocity-control":
         if len(words) != 2 or words[1] not in ("on", "off"):
             return "ERR usage: velocity-control on|off", False
-        motion.setVelocityControlFlag(words[1] == "on")
+        mode = (mirrorme_robot_sdk.ControlMode.Navigator if words[1] == "on"
+                else mirrorme_robot_sdk.ControlMode.RemoteControl)
+        source_result = select_control_mode(motion, mode)
+        if source_result != mirrorme_robot_sdk.ControlModeSwitchResult.Success:
+            return velocity_source_error(mode, source_result), False
         return f"OK velocity control {words[1]}", False
     if command == "jump":
         handlers = {"up": motion.setUpJump, "front": motion.setFrontJump,
@@ -198,12 +378,12 @@ def execute_motion_command(motion, words):
     return "ERR unknown command", False
 
 
-def serve_client(conn, motion, sdk_lock):
+def serve_client(conn, motion, sdk_lock, stand_spin):
     conn.sendall(b"OK motion-level server ready\n")
     should_stop = False
     with conn.makefile("r", encoding="utf-8", newline="\n") as reader:
         for line in reader:
-            response, should_stop = execute_command(motion, sdk_lock, line)
+            response, should_stop = execute_command(motion, sdk_lock, stand_spin, line)
             conn.sendall((response + "\n").encode("utf-8"))
             if should_stop:
                 break
@@ -234,6 +414,7 @@ def main():
     print_robot_version(motion)
     print_identity_availability(motion)
     sdk_lock = threading.Lock()
+    stand_spin = StandSpinAction(motion, sdk_lock)
     stop_event = threading.Event()
     telemetry_thread = threading.Thread(
         target=print_telemetry_loop,
@@ -256,11 +437,12 @@ def main():
                 with conn:
                     print("client connected")
                     try:
-                        should_stop = serve_client(conn, motion, sdk_lock)
+                        should_stop = serve_client(conn, motion, sdk_lock, stand_spin)
                     except (ConnectionError, UnicodeError) as exc:
                         print(f"client disconnected: {exc}")
                     print("client disconnected")
     finally:
+        stand_spin.finish()
         stop_event.set()
         if telemetry_thread.is_alive():
             telemetry_thread.join()

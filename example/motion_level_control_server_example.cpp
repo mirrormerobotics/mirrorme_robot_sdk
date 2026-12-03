@@ -114,8 +114,8 @@ void printUsage(const char* program) {
         << "  --listen-port PORT         Client listen port (default: " << kDefaultListenPort << ")\n"
         << "  -h, --help                 Show this help\n"
         << "\n"
-        << "Commands: zero, stand, tumbler, sit, charging-sit, damping, stop, status,\n"
-        << "          velocity X Y YAW, velocity-control on|off,\n"
+        << "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status,\n"
+        << "          velocity X Y YAW (requires Navigator), velocity-control on|off,\n"
         << "          gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip,\n"
         << "          jump up|front|back|left|right, quit\n";
 }
@@ -402,9 +402,244 @@ void printTelemetryLoop(mirrorme_robot_sdk::MotionLevelControl& motion,
     }
 }
 
+class StandSpinAction {
+public:
+    StandSpinAction(mirrorme_robot_sdk::MotionLevelControl& motion, std::mutex& sdk_mutex)
+        : motion_(motion), sdk_mutex_(sdk_mutex) {}
+
+    bool start(std::string* error) {
+        if (active_.load()) {
+            *error = "stand-spin already in progress";
+            return false;
+        }
+        if (!motion_.isConnected()) {
+            *error = "stand-spin requires an active robot connection";
+            return false;
+        }
+        const auto model = motion_.getRobotModelValue();
+        if (!model || (*model != mirrorme_robot_sdk::RobotModel::BPX &&
+                       *model != mirrorme_robot_sdk::RobotModel::BPXPro &&
+                       *model != mirrorme_robot_sdk::RobotModel::BPW)) {
+            *error = "stand-spin requires an identified robot model";
+            return false;
+        }
+        uint32_t timestamp = 0;
+        uint8_t state = 0;
+        uint8_t gait = 0;
+        if (!motion_.getMotionStateTimestamp(&timestamp) ||
+            !motion_.getCurrentMotionState(&state) || !motion_.getCurrentGait(&gait)) {
+            *error = "stand-spin requires motion state and gait feedback";
+            return false;
+        }
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+        cancel_.store(false);
+        active_.store(true);
+        worker_ = std::thread(&StandSpinAction::run, this);
+        return true;
+    }
+
+    bool isActive() const {
+        return active_.load();
+    }
+
+    void cancel() {
+        cancel_.store(true);
+    }
+
+    void finish() {
+        cancel();
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+    }
+
+private:
+    enum class Phase { kStandUp, kWalk, kYaw };
+
+    void run() {
+        using Clock = std::chrono::steady_clock;
+        using namespace std::chrono_literals;
+        Phase phase = Phase::kStandUp;
+        auto phase_start = Clock::now();
+        auto last_feedback_change = phase_start;
+        Clock::time_point yaw_start{};
+        uint32_t last_timestamp = 0;
+        uint32_t phase_baseline = 0;
+        bool initialized = false;
+        bool phase_command_sent = false;
+        bool yaw_started = false;
+        bool velocity_phase = false;
+        bool navigator_selected = false;
+        bool completed = false;
+        std::string failure;
+
+        while (!cancel_.load()) {
+            {
+                std::lock_guard<std::mutex> lock(sdk_mutex_);
+                const auto now = Clock::now();
+                if (!motion_.isConnected()) {
+                    failure = "connection lost";
+                    break;
+                }
+                uint32_t timestamp = 0;
+                uint8_t state = 0;
+                uint8_t gait = 0;
+                const bool has_timestamp = motion_.getMotionStateTimestamp(&timestamp);
+                const bool has_state = motion_.getCurrentMotionState(&state);
+                const bool has_gait = motion_.getCurrentGait(&gait);
+                if (!has_timestamp || !has_state || !has_gait) {
+                    failure = "motion feedback unavailable";
+                    break;
+                }
+                if (!initialized) {
+                    initialized = true;
+                    last_timestamp = timestamp;
+                    phase_baseline = timestamp;
+                    const auto result = motion_.setControlMode(mirrorme_robot_sdk::ControlMode::Navigator);
+                    if (result == mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+                        navigator_selected = true;
+                        std::cout << "stand-spin velocity source: Navigator" << std::endl;
+                    } else {
+                        failure = "Navigator velocity source request failed (result=" +
+                            std::to_string(static_cast<unsigned>(result)) + ")";
+                        break;
+                    }
+                    std::cout << "stand-spin phase: stand-up" << std::endl;
+                }
+                const bool motion_progressed = timestamp != last_timestamp;
+                if (motion_progressed) {
+                    last_timestamp = timestamp;
+                    last_feedback_change = now;
+                }
+                if (now - last_feedback_change >= 1s) {
+                    failure = "motion feedback timeout";
+                    break;
+                }
+                const bool fresh = motion_progressed && phase_command_sent && timestamp != phase_baseline;
+                const auto capture_command_baseline = [&] {
+                    uint32_t current_timestamp = 0;
+                    if (motion_.getMotionStateTimestamp(&current_timestamp)) {
+                        phase_baseline = current_timestamp;
+                    }
+                    phase_command_sent = true;
+                };
+                const auto enter_phase = [&](Phase next) {
+                    phase = next;
+                    phase_start = now;
+                    phase_baseline = timestamp;
+                    phase_command_sent = false;
+                };
+
+                if (phase == Phase::kStandUp) {
+                    if (now - phase_start >= 10s) {
+                        failure = "stand-up timeout";
+                        break;
+                    }
+                    if (!motion_.setStandUp()) {
+                        failure = "failed to send stand-up command";
+                        break;
+                    }
+                    if (!phase_command_sent) {
+                        capture_command_baseline();
+                    } else if (fresh && state == static_cast<uint8_t>(mirrorme_robot_sdk::MotionState::Motion)) {
+                        velocity_phase = true;
+                        enter_phase(Phase::kWalk);
+                        std::cout << "stand-spin phase: walk; waiting for fresh Walk feedback" << std::endl;
+                    }
+                } else if (phase == Phase::kWalk) {
+                    if (now - phase_start >= 10s) {
+                        failure = "walk gait timeout";
+                        break;
+                    }
+                    motion_.setWalk();
+                    if (!motion_.setVelocity(0.0f, 0.0f, 0.0f)) {
+                        failure = "failed to send walk zero velocity command";
+                        break;
+                    }
+                    if (!phase_command_sent) {
+                        capture_command_baseline();
+                    } else if (fresh && state == static_cast<uint8_t>(mirrorme_robot_sdk::MotionState::Motion) &&
+                               gait == static_cast<uint8_t>(mirrorme_robot_sdk::MotionGait::Walk)) {
+                        enter_phase(Phase::kYaw);
+                        std::cout << "stand-spin phase: yaw at 1.0 rad/s for 3 seconds" << std::endl;
+                    }
+                } else {
+                    if (yaw_started && now - yaw_start >= 3s) {
+                        if (!motion_.setVelocity(0.0f, 0.0f, 0.0f)) {
+                            failure = "failed to send zero velocity command";
+                            break;
+                        }
+                        completed = true;
+                        break;
+                    }
+                    if (!motion_.setVelocity(0.0f, 0.0f, 1.0f)) {
+                        failure = "failed to send yaw velocity command";
+                        break;
+                    }
+                    if (!yaw_started) {
+                        yaw_start = now;
+                        yaw_started = true;
+                    }
+                }
+            }
+            std::this_thread::sleep_for(20ms);
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(sdk_mutex_);
+            if (velocity_phase && motion_.isConnected()) {
+                motion_.setVelocity(0.0f, 0.0f, 0.0f);
+            }
+            if (navigator_selected && motion_.isConnected()) {
+                const auto result = motion_.setControlMode(mirrorme_robot_sdk::ControlMode::RemoteControl);
+                if (result != mirrorme_robot_sdk::ControlModeSwitchResult::Success && failure.empty()) {
+                    failure = "failed to restore RemoteControl velocity source (result=" +
+                        std::to_string(static_cast<unsigned>(result)) + ")";
+                }
+            }
+        }
+        if (!failure.empty()) {
+            std::cerr << "stand-spin: " << failure << std::endl;
+        } else if (cancel_.load()) {
+            std::cout << "stand-spin: stopped" << std::endl;
+        } else if (completed) {
+            std::cout << "stand-spin: completed; velocity zero" << std::endl;
+        }
+        active_.store(false);
+    }
+
+    mirrorme_robot_sdk::MotionLevelControl& motion_;
+    std::mutex& sdk_mutex_;
+    std::thread worker_;
+    std::atomic<bool> active_{false};
+    std::atomic<bool> cancel_{false};
+};
+
+mirrorme_robot_sdk::ControlModeSwitchResult selectControlMode(
+    mirrorme_robot_sdk::MotionLevelControl& motion,
+    mirrorme_robot_sdk::ControlMode mode) {
+    // Request Navigator again so the robot can check its current interlocks.
+    if (mode == mirrorme_robot_sdk::ControlMode::RemoteControl &&
+        motion.getControlModeValue() == mode) {
+        return mirrorme_robot_sdk::ControlModeSwitchResult::Success;
+    }
+    return motion.setControlMode(mode);
+}
+
+std::string velocitySourceError(mirrorme_robot_sdk::ControlMode mode,
+                                mirrorme_robot_sdk::ControlModeSwitchResult result) {
+    const char* name = mode == mirrorme_robot_sdk::ControlMode::Navigator
+        ? "Navigator" : "RemoteControl";
+    return "ERR " + std::string(name) + " velocity source request failed (result=" +
+        std::to_string(static_cast<unsigned>(result)) + ")";
+}
+
 bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
                     const std::string& raw_line,
                     std::mutex& sdk_mutex,
+                    StandSpinAction& stand_spin,
                     std::string* response) {
     const std::string line = trim(raw_line);
     const std::vector<std::string> words = splitWords(line);
@@ -418,11 +653,20 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
 
     const std::string& command = words[0];
     if (command == "help") {
-        *response = "OK commands: zero, stand, tumbler, sit, charging-sit, damping, stop, status, velocity X Y YAW, velocity-control on|off, gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown";
+        *response = "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status, velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown";
         return false;
     }
 
+    if (command == "stop" || command == "quit" || command == "shutdown") {
+        stand_spin.cancel();
+    }
+
     std::lock_guard<std::mutex> lock(sdk_mutex);
+    if (stand_spin.isActive() && command != "stop" && command != "status" &&
+        command != "quit" && command != "shutdown") {
+        *response = "ERR stand-spin in progress; use stop to cancel";
+        return false;
+    }
     const auto model = motion.getRobotModelValue();
     if (model && *model == mirrorme_robot_sdk::RobotModel::BPW &&
         (command == "zero" || command == "tumbler" || command == "charging-sit" ||
@@ -438,6 +682,15 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
     }
     if (command == "stand") {
         *response = motion.setStandUp() ? "OK stand command sent" : "ERR stand command failed";
+        return false;
+    }
+    if (command == "stand-spin") {
+        if (words.size() != 1) {
+            *response = "ERR usage: stand-spin";
+            return false;
+        }
+        std::string error;
+        *response = stand_spin.start(&error) ? "OK stand-spin started" : "ERR " + error;
         return false;
     }
     if (command == "tumbler") {
@@ -458,9 +711,17 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
         return false;
     }
     if (command == "stop") {
-        const bool ok = motion.setVelocity(0.0f, 0.0f, 0.0f);
-        motion.setVelocityControlFlag(false);
-        *response = ok ? "OK velocity stopped" : "ERR stop command failed";
+        const bool sdk_inactive = motion.isConnected() &&
+            motion.getControlModeValue() == mirrorme_robot_sdk::ControlMode::RemoteControl;
+        const bool ok = sdk_inactive || motion.setVelocity(0.0f, 0.0f, 0.0f);
+        const auto source_result = selectControlMode(motion, mirrorme_robot_sdk::ControlMode::RemoteControl);
+        if (!ok) {
+            *response = "ERR stop command failed";
+        } else if (source_result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+            *response = velocitySourceError(mirrorme_robot_sdk::ControlMode::RemoteControl, source_result);
+        } else {
+            *response = "OK velocity stopped";
+        }
         return false;
     }
     if (command == "status") {
@@ -479,7 +740,10 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
             *response = "ERR velocity values must be numbers";
             return false;
         }
-        motion.setVelocityControlFlag(true);
+        if (motion.getControlModeValue() != mirrorme_robot_sdk::ControlMode::Navigator) {
+            *response = "ERR velocity requires Navigator; use velocity-control on";
+            return false;
+        }
         *response = motion.setVelocity(x, y, yaw) ? "OK velocity command sent" : "ERR velocity command failed";
         return false;
     }
@@ -488,8 +752,11 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
             *response = "ERR usage: velocity-control on|off";
             return false;
         }
-        motion.setVelocityControlFlag(words[1] == "on");
-        *response = "OK velocity control " + words[1];
+        const auto mode = words[1] == "on" ? mirrorme_robot_sdk::ControlMode::Navigator
+                                           : mirrorme_robot_sdk::ControlMode::RemoteControl;
+        const auto source_result = selectControlMode(motion, mode);
+        *response = source_result == mirrorme_robot_sdk::ControlModeSwitchResult::Success
+            ? "OK velocity control " + words[1] : velocitySourceError(mode, source_result);
         return false;
     }
     if (command == "jump") {
@@ -546,12 +813,13 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
     return false;
 }
 
-bool serveClient(SocketHandle client, mirrorme_robot_sdk::MotionLevelControl& motion, std::mutex& sdk_mutex) {
+bool serveClient(SocketHandle client, mirrorme_robot_sdk::MotionLevelControl& motion,
+                 std::mutex& sdk_mutex, StandSpinAction& stand_spin) {
     if (!sendAll(client, "OK motion-level server ready\n")) return false;
     std::string line;
     while (readLine(client, &line)) {
         std::string response;
-        const bool should_stop = executeCommand(motion, line, sdk_mutex, &response);
+        const bool should_stop = executeCommand(motion, line, sdk_mutex, stand_spin, &response);
         const bool sent = sendAll(client, response + "\n");
         if (should_stop) {
             return true;
@@ -611,6 +879,7 @@ int main(int argc, char** argv) {
 
     std::cout << "waiting for clients on " << options.listen_ip << ":" << options.listen_port << std::endl;
     std::mutex sdk_mutex;
+    StandSpinAction stand_spin(motion, sdk_mutex);
     std::atomic<bool> telemetry_running{true};
     std::thread telemetry_thread(printTelemetryLoop,
                                  std::ref(motion),
@@ -631,11 +900,12 @@ int main(int argc, char** argv) {
             break;
         }
         std::cout << "client connected" << std::endl;
-        should_stop = serveClient(client, motion, sdk_mutex);
+        should_stop = serveClient(client, motion, sdk_mutex, stand_spin);
         closeSocket(client);
         std::cout << "client disconnected" << std::endl;
     }
 
+    stand_spin.finish();
     telemetry_running.store(false);
     telemetry_thread.join();
     closeSocket(server);

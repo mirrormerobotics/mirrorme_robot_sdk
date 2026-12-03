@@ -19,3 +19,7 @@ mirrorme_robot_sdk/lib/
 .venv-*/
 .python-version
 uv.lock
+
+testcase/
+
+tests/

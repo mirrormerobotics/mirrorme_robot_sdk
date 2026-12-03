@@ -19,6 +19,8 @@
 
 namespace {
 
+using mirrorme_robot_sdk::ControlMode;
+using mirrorme_robot_sdk::ControlModeSwitchResult;
 using mirrorme_robot_sdk::JointLevelControl;
 using mirrorme_robot_sdk::LegOdom;
 using mirrorme_robot_sdk::MotionLevelControl;
@@ -34,11 +36,13 @@ struct RequestRobotStateObject {
 struct MotionLevelControlObject {
     PyObject_HEAD
     MotionLevelControl* cpp;
+    unsigned int active_control_mode_calls;
 };
 
 struct JointLevelControlObject {
     PyObject_HEAD
     JointLevelControl* cpp;
+    bool recovering;
 };
 
 PyTypeObject RequestRobotStateType = {PyVarObject_HEAD_INIT(nullptr, 0)};
@@ -72,7 +76,9 @@ JointLevelControl* joint_cpp(PyObject* self) {
         PyErr_SetString(PyExc_TypeError, "expected JointLevelControl");
         return nullptr;
     }
-    return reinterpret_cast<JointLevelControlObject*>(self)->cpp;
+    auto* client = reinterpret_cast<JointLevelControlObject*>(self)->cpp;
+    if (!client) PyErr_SetString(PyExc_RuntimeError, "JointLevelControl has not been initialized");
+    return client;
 }
 
 PyObject* py_bool(bool value) {
@@ -96,21 +102,21 @@ bool parse_u16(PyObject* args, const char* name, uint16_t* out) {
     return true;
 }
 
-bool sequence_to_joint_array(PyObject* object, const char* name, std::array<float, 12>* out) {
-    PyObject* seq = PySequence_Fast(object, name);
+template <class Values>
+bool sequence_to_joint_array(PyObject* object, const char* name, Values* out, bool report_size = true) {
+    PyObject* seq = PySequence_Tuple(object);
     if (!seq) {
         return false;
     }
-    const Py_ssize_t size = PySequence_Fast_GET_SIZE(seq);
-    if (size != 12) {
+    const Py_ssize_t size = PyTuple_GET_SIZE(seq);
+    if (static_cast<size_t>(size) != out->size()) {
         Py_DECREF(seq);
-        PyErr_Format(PyExc_ValueError, "%s must contain exactly 12 numbers", name);
+        if (report_size) PyErr_Format(PyExc_ValueError, "%s must contain exactly %zu numbers", name, out->size());
         return false;
     }
 
-    PyObject** items = PySequence_Fast_ITEMS(seq);
     for (Py_ssize_t i = 0; i < size; ++i) {
-        const double value = PyFloat_AsDouble(items[i]);
+        const double value = PyFloat_AsDouble(PyTuple_GET_ITEM(seq, i));
         if (PyErr_Occurred()) {
             Py_DECREF(seq);
             return false;
@@ -350,11 +356,16 @@ PyObject* motion_new(PyTypeObject* type, PyObject*, PyObject*) {
     auto* self = reinterpret_cast<MotionLevelControlObject*>(type->tp_alloc(type, 0));
     if (self) {
         self->cpp = nullptr;
+        self->active_control_mode_calls = 0;
     }
     return reinterpret_cast<PyObject*>(self);
 }
 
 int motion_init(MotionLevelControlObject* self, PyObject*, PyObject*) {
+    if (self->active_control_mode_calls != 0) {
+        PyErr_SetString(PyExc_RuntimeError, "a control mode request is in progress");
+        return -1;
+    }
     try {
         delete self->cpp;
         self->cpp = new MotionLevelControl();
@@ -379,9 +390,14 @@ PyObject* joint_new(PyTypeObject* type, PyObject*, PyObject*) {
 }
 
 int joint_init(JointLevelControlObject* self, PyObject*, PyObject*) {
+    if (self->recovering) {
+        PyErr_SetString(PyExc_RuntimeError, "joint recovery is in progress");
+        return -1;
+    }
     try {
+        auto* client = new JointLevelControl();
         delete self->cpp;
-        self->cpp = new JointLevelControl();
+        self->cpp = client;
         return 0;
     } catch (const std::exception& exc) {
         PyErr_SetString(PyExc_RuntimeError, exc.what());
@@ -705,6 +721,46 @@ PyObject* motion_set_motion_command_rate(PyObject* self, PyObject* args) {
     Py_RETURN_NONE;
 }
 
+PyObject* motion_set_control_mode(PyObject* self, PyObject* mode) {
+    MotionLevelControl* cpp = motion_cpp(self);
+    if (!cpp) return nullptr;
+    if (!PyLong_Check(mode) || PyBool_Check(mode)) {
+        PyErr_SetString(PyExc_TypeError, "expected a ControlMode integer");
+        return nullptr;
+    }
+
+    int overflow = 0;
+    const long value = PyLong_AsLongAndOverflow(mode, &overflow);
+    if (PyErr_Occurred()) return nullptr;
+    auto result = ControlModeSwitchResult::InvalidMode;
+    if (!overflow && (value == static_cast<long>(ControlMode::RemoteControl) ||
+                      value == static_cast<long>(ControlMode::Navigator))) {
+        auto* motion = reinterpret_cast<MotionLevelControlObject*>(self);
+        bool failed = false;
+        ++motion->active_control_mode_calls;
+        Py_BEGIN_ALLOW_THREADS
+        try {
+            result = cpp->setControlMode(static_cast<ControlMode>(value));
+        } catch (...) {
+            failed = true;
+        }
+        Py_END_ALLOW_THREADS
+        --motion->active_control_mode_calls;
+        if (failed) {
+            PyErr_SetString(PyExc_RuntimeError, "control mode request failed");
+            return nullptr;
+        }
+    }
+
+    PyObject* module = PyImport_AddModule("mirrorme_robot_sdk");
+    if (!module) return nullptr;
+    PyObject* result_type = PyObject_GetAttrString(module, "ControlModeSwitchResult");
+    if (!result_type) return nullptr;
+    PyObject* enum_value = PyObject_CallFunction(result_type, "i", static_cast<int>(result));
+    Py_DECREF(result_type);
+    return enum_value;
+}
+
 PyObject* motion_set_velocity_control_flag(PyObject* self, PyObject* args) {
     MotionLevelControl* cpp = motion_cpp(self);
     if (!cpp) {
@@ -718,7 +774,18 @@ PyObject* motion_set_velocity_control_flag(PyObject* self, PyObject* args) {
     if (truth < 0) {
         return nullptr;
     }
-    cpp->setVelocityControlFlag(truth != 0);
+    if (PyErr_WarnEx(PyExc_DeprecationWarning,
+                     "setVelocityControlFlag() is deprecated; use setControlMode("
+                     "ControlMode.Navigator or ControlMode.RemoteControl) instead", 1) < 0) {
+        return nullptr;
+    }
+    PyObject* mode = PyLong_FromLong(static_cast<long>(truth != 0 ? ControlMode::Navigator
+                                                                  : ControlMode::RemoteControl));
+    if (!mode) return nullptr;
+    PyObject* result = motion_set_control_mode(self, mode);
+    Py_DECREF(mode);
+    if (!result) return nullptr;
+    Py_DECREF(result);
     Py_RETURN_NONE;
 }
 
@@ -799,43 +866,71 @@ MOTION_BOOL_METHOD(motion_set_sit_down, setSitDown)
 MOTION_BOOL_METHOD(motion_set_charging_sit_down, setChargingSitDown)
 MOTION_BOOL_METHOD(motion_set_damping, setDamping)
 
-PyObject* joint_set_joint_command(PyObject* self, PyObject* args) {
-    JointLevelControl* cpp = joint_cpp(self);
-    if (!cpp) {
+PyObject* joint_recover_control(PyObject* self, PyObject* args) {
+    int timeout_ms = 6000;
+    if (!PyArg_ParseTuple(args, "|i:recoverJointControl", &timeout_ms)) return nullptr;
+    auto* cpp = joint_cpp(self);
+    if (!cpp) return nullptr;
+    auto* joint = reinterpret_cast<JointLevelControlObject*>(self);
+    if (joint->recovering) {
+        PySys_WriteStderr("Joint control recovery failed: another recovery is in progress (timeout_ms=%d)\n",
+                          timeout_ms);
+        Py_RETURN_FALSE;
+    }
+    joint->recovering = true;
+    bool result = false;
+    bool failed = false;
+    Py_BEGIN_ALLOW_THREADS
+    try {
+        result = cpp->recoverJointControl(timeout_ms);
+    } catch (...) {
+        failed = true;
+    }
+    Py_END_ALLOW_THREADS
+    joint->recovering = false;
+    if (failed) {
+        PyErr_SetString(PyExc_RuntimeError, "joint recovery failed");
         return nullptr;
     }
-    PyObject* kp_obj = nullptr;
-    PyObject* pos_obj = nullptr;
-    PyObject* kd_obj = nullptr;
-    PyObject* vel_obj = nullptr;
-    PyObject* tff_obj = nullptr;
-    if (!PyArg_ParseTuple(args, "OOOOO", &kp_obj, &pos_obj, &kd_obj, &vel_obj, &tff_obj)) {
-        return nullptr;
-    }
+    return py_bool(result);
+}
 
-    std::array<float, 12> kp{};
-    std::array<float, 12> pos{};
-    std::array<float, 12> kd{};
-    std::array<float, 12> vel{};
-    std::array<float, 12> tff{};
-    if (!sequence_to_joint_array(kp_obj, "kp", &kp) ||
-        !sequence_to_joint_array(pos_obj, "pos", &pos) ||
-        !sequence_to_joint_array(kd_obj, "kd", &kd) ||
-        !sequence_to_joint_array(vel_obj, "vel", &vel) ||
-        !sequence_to_joint_array(tff_obj, "tff", &tff)) {
+PyObject* joint_count(PyObject* self, PyObject*) {
+    auto* client = joint_cpp(self);
+    return client ? PyLong_FromSize_t(client->getJointCount()) : nullptr;
+}
+
+PyObject* joint_set_joint_command(PyObject* self, PyObject* args) {
+    PyObject* objects[5];
+    if (!PyArg_ParseTuple(args, "OOOOO", &objects[0], &objects[1], &objects[2], &objects[3], &objects[4])) {
         return nullptr;
     }
-    return py_bool(cpp->setJointCommand(kp, pos, kd, vel, tff));
+    auto* client = joint_cpp(self);
+    if (!client) return nullptr;
+    const auto count = client->getJointCount();
+    std::vector<float> values[5];
+    try {
+        for (auto& field : values) field.resize(count);
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    }
+    constexpr bool report_size = false;
+    constexpr const char* names[] = {"kp", "pos", "kd", "vel", "tff"};
+    for (size_t i = 0; i < 5; ++i) {
+        if (!sequence_to_joint_array(objects[i], names[i], &values[i], report_size)) {
+            if (PyErr_Occurred()) return nullptr;
+            Py_RETURN_FALSE;
+        }
+    }
+    // Converting a Python number can reinitialize this SDK object.
+    auto* cpp = joint_cpp(self);
+    return cpp ? py_bool(cpp->setJointCommand(values[0], values[1], values[2], values[3], values[4])) : nullptr;
 }
 
 PyObject* joint_set_array(PyObject* self,
                           PyObject* args,
                           const char* name,
                           bool (JointLevelControl::*setter)(const std::array<float, 12>&)) {
-    JointLevelControl* cpp = joint_cpp(self);
-    if (!cpp) {
-        return nullptr;
-    }
     PyObject* values_obj = nullptr;
     if (!PyArg_ParseTuple(args, "O", &values_obj)) {
         return nullptr;
@@ -844,15 +939,15 @@ PyObject* joint_set_array(PyObject* self,
     if (!sequence_to_joint_array(values_obj, name, &values)) {
         return nullptr;
     }
-    return py_bool((cpp->*setter)(values));
+    auto* cpp = joint_cpp(self);
+    return cpp ? py_bool((cpp->*setter)(values)) : nullptr;
 }
 
 PyObject* joint_set_joint_state_upload_port(PyObject* self, PyObject* args) {
-    JointLevelControl* cpp = joint_cpp(self);
     uint16_t port = 0;
-    if (!cpp || !parse_u16(args, "port", &port)) {
-        return nullptr;
-    }
+    if (!parse_u16(args, "port", &port)) return nullptr;
+    auto* cpp = joint_cpp(self);
+    if (!cpp) return nullptr;
     cpp->setJointStateUploadPort(port);
     Py_RETURN_NONE;
 }
@@ -1019,7 +1114,10 @@ PyMethodDef MotionMethods[] = {
     METHOD("getBatteryTimestamp", state_get_battery_timestamp, METH_NOARGS, nullptr),
     METHOD("getFaultTimestamp", state_get_fault_timestamp, METH_NOARGS, nullptr),
     METHOD("setMotionCommandRate", motion_set_motion_command_rate, METH_VARARGS, nullptr),
-    METHOD("setVelocityControlFlag", motion_set_velocity_control_flag, METH_VARARGS, nullptr),
+    METHOD("setControlMode", motion_set_control_mode, METH_O,
+           "Request a velocity source for the active motion session and return the device-confirmed result."),
+    METHOD("setVelocityControlFlag", motion_set_velocity_control_flag, METH_VARARGS,
+           "Deprecated: use setControlMode(ControlMode.Navigator or ControlMode.RemoteControl)."),
     METHOD("setZeroPositionsFlag", motion_set_zero_positions_flag, METH_NOARGS, nullptr),
     METHOD("setWalk", motion_set_walk, METH_NOARGS, nullptr),
     METHOD("setTrotRun", motion_set_trot_run, METH_NOARGS, "Select BPX-Pro medium-speed gait (15); unsupported on BPW."),
@@ -1099,6 +1197,8 @@ PyMethodDef JointMethods[] = {
     METHOD("getBatteryTimestamp", state_get_battery_timestamp, METH_NOARGS, nullptr),
     METHOD("getFaultTimestamp", state_get_fault_timestamp, METH_NOARGS, nullptr),
     METHOD("setJointStateUploadPort", joint_set_joint_state_upload_port, METH_VARARGS, nullptr),
+    METHOD("recoverJointControl", joint_recover_control, METH_VARARGS, "Wait for fresh Developing feedback and send a zero frame."),
+    METHOD("getJointCount", joint_count, METH_NOARGS, "Number of ready command slots, or zero."),
     METHOD("setJointCommand", joint_set_joint_command, METH_VARARGS, nullptr),
     METHOD("setJointKp", joint_set_joint_kp, METH_VARARGS, nullptr),
     METHOD("setJointPosition", joint_set_joint_position, METH_VARARGS, nullptr),
@@ -1216,6 +1316,7 @@ PyMODINIT_FUNC PyInit__mirrorme_robot_sdk() {
     add_int_constant(module, "MOTION_STATE_PASSIVE", static_cast<long>(mirrorme_robot_sdk::MotionState::Passive));
     add_int_constant(module, "MOTION_STATE_SIT_DOWN", static_cast<long>(mirrorme_robot_sdk::MotionState::SitDown));
     add_int_constant(module, "MOTION_STATE_CHARGING_SIT_DOWN", static_cast<long>(mirrorme_robot_sdk::MotionState::ChargingSitDown));
+    add_int_constant(module, "MOTION_STATE_DEVELOPING", static_cast<long>(mirrorme_robot_sdk::MotionState::Developing));
     add_int_constant(module, "MOTION_STATE_MOTION", static_cast<long>(mirrorme_robot_sdk::MotionState::Motion));
 
     add_int_constant(module, "MOTION_GAIT_WALK", static_cast<long>(mirrorme_robot_sdk::MotionGait::Walk));
@@ -1231,6 +1332,20 @@ PyMODINIT_FUNC PyInit__mirrorme_robot_sdk() {
     add_int_constant(module, "CONTROL_MODE_UNKNOWN", static_cast<long>(mirrorme_robot_sdk::ControlMode::Unknown));
     add_int_constant(module, "CONTROL_MODE_REMOTE_CONTROL", static_cast<long>(mirrorme_robot_sdk::ControlMode::RemoteControl));
     add_int_constant(module, "CONTROL_MODE_NAVIGATOR", static_cast<long>(mirrorme_robot_sdk::ControlMode::Navigator));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_SUCCESS",
+                     static_cast<long>(ControlModeSwitchResult::Success));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_UNSUPPORTED",
+                     static_cast<long>(ControlModeSwitchResult::Unsupported));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_INVALID_MODE",
+                     static_cast<long>(ControlModeSwitchResult::InvalidMode));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_NOT_CONNECTED",
+                     static_cast<long>(ControlModeSwitchResult::NotConnected));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_REJECTED",
+                     static_cast<long>(ControlModeSwitchResult::Rejected));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_TIMEOUT",
+                     static_cast<long>(ControlModeSwitchResult::Timeout));
+    add_int_constant(module, "CONTROL_MODE_SWITCH_BUSY",
+                     static_cast<long>(ControlModeSwitchResult::Busy));
     add_int_constant(module, "ROBOT_MODEL_UNKNOWN", static_cast<long>(mirrorme_robot_sdk::RobotModel::Unknown));
     add_int_constant(module, "ROBOT_MODEL_BPX", static_cast<long>(mirrorme_robot_sdk::RobotModel::BPX));
     add_int_constant(module, "ROBOT_MODEL_BPX_PRO", static_cast<long>(mirrorme_robot_sdk::RobotModel::BPXPro));

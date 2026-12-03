@@ -39,7 +39,7 @@ inline void printIdentityAvailability(const RequestRobotState& robot, bool show_
     }
     if (isBpw(robot)) {
         std::cout << "BPW: basic state and motion (walk=flat, rough) supported; "
-                     "fixed 12-joint state/temperature, leg odometry and JointLevelControl unsupported; dynamic joint state/temperature feedback is negotiated automatically."
+                     "fixed 12-joint state/temperature, leg odometry and 12-axis high-rate feedback unsupported; dynamic joint state/temperature feedback is negotiated automatically."
                   << std::endl;
     }
 }

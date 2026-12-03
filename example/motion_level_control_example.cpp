@@ -14,6 +14,8 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+using mirrorme_robot_sdk::ControlMode;
+using mirrorme_robot_sdk::ControlModeSwitchResult;
 using mirrorme_robot_sdk::MotionLevelControl;
 using mirrorme_robot_sdk::MotionState;
 using mirrorme_robot_sdk::RobotModel;
@@ -135,10 +137,24 @@ int main(int argc, char** argv) {
     bool saw_connection = false;
     bool ready = false;
     bool phase_command_sent = false;
+    bool navigator_selected_by_sdk = false;
     int exit_code = 0;
     const auto fail = [&](const char* message) {
         std::cerr << message << std::endl;
         exit_code = 1;
+    };
+    const auto select_velocity_source = [&](ControlMode mode) {
+        const auto result = motion.setControlMode(mode);
+        const char* name = mode == ControlMode::Navigator ? "Navigator" : "RemoteControl";
+        if (result != ControlModeSwitchResult::Success) {
+            std::cerr << name << " velocity source request failed (result="
+                      << static_cast<unsigned>(result) << ')' << std::endl;
+            exit_code = 1;
+            return false;
+        }
+        navigator_selected_by_sdk = mode == ControlMode::Navigator;
+        std::cout << "velocity source: " << name << std::endl;
+        return true;
     };
     const auto enter_phase = [&](DemoPhase next, uint32_t timestamp) {
         phase = next;
@@ -195,11 +211,11 @@ int main(int argc, char** argv) {
                 const bool known_model = motion.getRobotModel(&observed) &&
                     (observed == RobotModel::BPX || observed == RobotModel::BPXPro || observed == RobotModel::BPW);
                 if (connected && known_model && feedback.complete()) {
+                    if (!select_velocity_source(ControlMode::Navigator)) break;
                     model = observed;
                     ready = true;
                     last_feedback_timestamp = feedback.timestamp;
                     last_feedback_change = now;
-                    motion.setVelocityControlFlag(true);
                     std::cout << "connection: connected" << std::endl;
                     printRobotVersion(motion);
                     mirrorme_robot_sdk::example::printIdentityAvailability(motion, true);
@@ -262,6 +278,7 @@ int main(int argc, char** argv) {
                 else if (!motion.setSitDown()) fail("failed to send sit-down command");
                 else if (!phase_command_sent) capture_command_baseline();
                 else if (fresh && feedback.state == static_cast<uint8_t>(MotionState::LyingDown)) {
+                    if (navigator_selected_by_sdk && !select_velocity_source(ControlMode::RemoteControl)) break;
                     phase = DemoPhase::kDone;
                     std::cout << "motion demo: completed" << std::endl;
                 }

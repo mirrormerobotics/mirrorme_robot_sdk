@@ -14,6 +14,16 @@ class ControlMode(IntEnum):
     Navigator: int
 
 
+class ControlModeSwitchResult(IntEnum):
+    Success: int
+    Unsupported: int
+    InvalidMode: int
+    NotConnected: int
+    Rejected: int
+    Timeout: int
+    Busy: int
+
+
 class RobotModel(IntEnum):
     Unknown: int
     BPX: int
@@ -26,6 +36,7 @@ class MotionState(IntEnum):
     StandingUp: int
     Passive: int
     SitDown: int
+    Developing: int
     Motion: int
     ChargingSitDown: int
 
@@ -140,7 +151,10 @@ class RequestRobotState:
 
 class MotionLevelControl(RequestRobotState):
     def setMotionCommandRate(self, rate_hz: int) -> None: ...
-    def setVelocityControlFlag(self, enabled: bool) -> None: ...
+    def setControlMode(self, mode: int) -> ControlModeSwitchResult: ...
+    def setVelocityControlFlag(self, enabled: bool) -> None:
+        """Deprecated: use setControlMode(ControlMode.Navigator or ControlMode.RemoteControl)."""
+        ...
     def setZeroPositionsFlag(self) -> None: ...
     def setWalk(self) -> None: ...
     def setTrotRun(self) -> None: ...
@@ -169,6 +183,9 @@ class MotionLevelControl(RequestRobotState):
 
 
 class JointLevelControl(RequestRobotState):
+    def __enter__(self) -> "JointLevelControl": ...
+    def getJointCount(self) -> int: ...
+    def recoverJointControl(self, timeout_ms: int = 6000, /) -> bool: ...
     def setJointStateUploadPort(self, port: int) -> None: ...
     def setJointCommand(
         self,

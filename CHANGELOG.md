@@ -9,6 +9,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-03
+
+### Fixed
+
+- BPX/BPX-Pro joint control rejects out-of-range gains, position, velocity and per-axis feedforward torque before sending. Rejected full and partial commands preserve the last successfully sent frame.
+- Direct motion examples require confirmed Navigator control before moving. The deprecated C++ velocity flag uses the same source switch as Python.
+- Ordinary `velocity` commands in the C++ and Python motion servers now require confirmed Navigator control.
+- The C++ and Python motion server examples confirm every `velocity-control on` request with the robot, so an active charging interlock is reported as a rejection even if Navigator was already selected.
+- With matching firmware, BPX, BPX-Pro and BPW resume joint control after charging through explicit `recoverJointControl()`. A fresh stand request is accepted after unplugging.
+
+### Added
+
+- Joint clients require explicit `recoverJointControl()` after an automatic reconnect. On all three models, recovery also renews the joint subscription in Idle after a command timeout and sends a zero frame before further targets.
+- All three clients log state feedback UDP interruptions and resumptions, and joint-control recovery outcomes.
+- The joint-control examples automatically stand BPW up, hold and lower it using full 16-axis commands.
+- C++ and Python clients on Linux, Windows and macOS can use `JointLevelControl` for all 12 BPX/BPX-Pro joints and all 16 BPW joints. BPW requires matching firmware.
+
+### Changed
+
+- Refresh the bundled Linux x86_64/aarch64, Windows x86_64, and macOS arm64 SDK libraries, Python bindings, type stubs, examples, and prebuilt wheels (CPython 3.8–3.15) for 2.2.1.
+
+## 2.2.0 - 2026-11-25
+
+### Added
+
+- Add the `stand-spin` command to the C++/Python server/client examples. The
+  command confirms stand-up and Walk feedback, rotates in place at 1.0 rad/s for
+  3 seconds, then stops while remaining standing; `stop` can cancel the sequence.
+
+### Changed
+
+- Route all velocity-source selection through `setControlMode()`. Ordinary
+  `setVelocity()` always sends absolute velocity values; normalized pose input
+  remains independent. Update the C++/Python examples and loopback coverage.
+
+### Deprecated
+
+- Deprecate C++/Python `setVelocityControlFlag(bool)`. The compatibility entry
+  retains its `void` / `None` return and routes `true` to `Navigator` and `false`
+  to `RemoteControl`; Python also emits `DeprecationWarning`. It no longer changes
+  packet value interpretation. Use `setControlMode()` to observe the switch result.
+
+## 2.1.0 - 2026-11-20
+
+### Added
+
+- Add explicit velocity-source switching for BPX and BPX-Pro in C++ and Python.
+  With compatible firmware, the robot honors the last successful App or SDK
+  selection and requires a fresh SDK velocity command after selecting Navigator.
+
 ## [2.0.0] - 2026-11-04
 
 ### Added
@@ -405,7 +455,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial Linux x86_64 and aarch64 shared libraries, CMake configuration, and
   C++ examples.
 
-[Unreleased]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/bca9363...HEAD
+[Unreleased]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.0.0...v2.2.1
+[2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/cafa332...v2.0.0
 [1.0.11]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.10...v1.0.11
 [1.0.10]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.8...v1.0.9
@@ -413,4 +465,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.0.7]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/mirrormerobotics/bpx_sdk_open/releases/tag/v1.0.6
 [1.0.4]: https://github.com/mirrormerobotics/bpx_sdk_open/releases/tag/v1.0.4
-[2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/bca9363...HEAD

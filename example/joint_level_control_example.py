@@ -1,3 +1,4 @@
+import math
 import sys
 import time
 from pathlib import Path
@@ -116,6 +117,57 @@ def run_move_stage(joint_level_control, start_pos, target_pos, duration, next_st
     return next_status_print
 
 
+def run_bpw_stand(robot):
+    # Each phase uses complete FL, FR, HL, HR frames. Wheels have velocity damping only.
+    kp = [150., 150., 150., 0.] * 4
+    kd = [2.5, 2.5, 2.5, 1.] * 4
+    zero = [0.] * 16
+    # BPW has two 0.225 m links and a nominal standing hip-to-wheel height of 0.36 m.
+    hip = math.acos(0.36 / (2 * 0.225))
+    stand = [q for sign in (1, 1, -1, -1) for q in (0., sign * hip, -2 * sign * hip, 0.)]
+
+    start = time.monotonic()
+    folded = []
+    while True:
+        frame = robot.getJointStates()
+        rpy = robot.getImuRpy()
+        if (not robot.isConnected() or robot.getCurrentMotionState() != mirrorme_robot_sdk.MotionState.Developing
+                or not frame or frame['age_ms'] > 100 or len(frame['joints']) != 16
+                or not rpy or not all(math.isfinite(a) and abs(a) < 0.6 for a in rpy[:2])):
+            raise RuntimeError("BPW lost joint control, fresh feedback or upright attitude")
+        measured = []
+        for i, joint in enumerate(frame['joints']):
+            q = joint['position']
+            if joint['joint_id'] != i or q is None or not math.isfinite(q):
+                raise RuntimeError("Invalid BPW joint feedback")
+            measured.append(q)
+        if not folded:
+            for i, q in enumerate(measured):
+                if i % 4 == 2 and not 1.9 < (-q if i < 8 else q) < 2.88:
+                    raise RuntimeError("Start the BPW stand demo in its folded resting pose")
+                # Measured crouch angles can sit just outside the permitted target range.
+                limit = (0.6108, 2.6354, 2.7314, 0.)[i % 4]
+                folded.append(max(-limit, min(limit, q)))
+            print("BPW: standing up, holding for 2 s, then lowering", flush=True)
+
+        elapsed = time.monotonic() - start
+        # Rise for 3 s, hold for 2 s, lower for 3 s and settle before releasing torque.
+        phase = max(0., min(elapsed / 3., 1., (8. - elapsed) / 3.))
+        blend = phase * phase * (3. - 2. * phase)
+        target = [q + blend * (goal - q) for q, goal in zip(folded, stand)]
+        error = max(abs(target[i] - measured[i]) for i in range(16) if i % 4 != 3)
+        settled = 4. <= elapsed <= 5. or elapsed >= 8.5
+        if error > (0.2 if settled else 0.45):
+            raise RuntimeError("BPW legs did not track the requested pose")
+        if not robot.setJointCommand(kp, target, kd, zero, zero):
+            raise RuntimeError("Failed to send BPW joint frame")
+        if elapsed >= 8.5:
+            break
+        time.sleep(0.01)
+    if not robot.setZeroJointCommand():
+        raise RuntimeError("Failed to release BPW joint control")
+
+
 def main():
     options = parse_options(True)
 
@@ -145,19 +197,27 @@ def main():
     )
 
     if not joint_level_control.connect():
-        raise RuntimeError("failed to connect joint level control; BPW joint control is unsupported")
+        raise RuntimeError("failed to start joint control")
 
     try:
         print_robot_version(joint_level_control)
         print_identity_availability(joint_level_control)
 
-        # connect() starts the TCP subscription asynchronously. Do not use the
-        # first high-rate UDP state as proof that JointLevelControl is ready to
-        # accept a command.
         print("waiting for TCP control connection...")
+        deadline = time.monotonic() + 5
         while not joint_level_control.isConnected():
-            time.sleep(0.001)
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Joint control connection timed out")
+            time.sleep(0.01)
 
+        if not joint_level_control.recoverJointControl():
+            raise RuntimeError(
+                "Could not establish the joint control zero baseline. "
+                "If the charger is connected, unplug it, wait for Idle, and rerun this example."
+            )
+        if joint_level_control.getRobotModel() == mirrorme_robot_sdk.RobotModel.BPW:
+            run_bpw_stand(joint_level_control)
+            return
         init_pos = None
         print("waiting for initial high-rate joint position...")
         while init_pos is None:

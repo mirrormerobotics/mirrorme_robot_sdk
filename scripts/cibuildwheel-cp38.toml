@@ -6,7 +6,7 @@
 [tool.cibuildwheel]
 build = "cp38-*"
 skip = "*-musllinux*"
-test-command = "python {project}/testcase/python_api_smoke_test.py"
+test-command = "python {project}/scripts/python_api_smoke_test.py"
 
 [tool.cibuildwheel.linux]
 archs = ["x86_64", "aarch64"]

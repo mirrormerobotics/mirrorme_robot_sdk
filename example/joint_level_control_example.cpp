@@ -3,7 +3,11 @@
 #include "example_options.h"
 #include "example_feedback.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <stdexcept>
+#include <vector>
 #include <chrono>
 #include <cstdint>
 #include <iomanip>
@@ -178,6 +182,61 @@ bool runMoveStage(mirrorme_robot_sdk::JointLevelControl& joint_level_control,
     return true;
 }
 
+void runBpwStand(mirrorme_robot_sdk::JointLevelControl& robot) {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    std::vector<float> kp(16, 150.f), kd(16, 2.5f), zero(16), stand(16), target(16), folded;
+    // Two 0.225 m links, with a nominal standing hip-to-wheel height of 0.36 m.
+    const float hip = std::acos(0.36f / (2.f * 0.225f));
+    for (int leg = 0; leg < 4; ++leg) {
+        const int base = 4 * leg;
+        stand[base + 1] = leg < 2 ? hip : -hip;
+        stand[base + 2] = -2.f * stand[base + 1];
+        kp[base + 3] = 0.f;
+        kd[base + 3] = 1.f;
+    }
+
+    const auto start = Clock::now();
+    while (true) {
+        mirrorme_robot_sdk::JointStates frame;
+        const auto rpy = robot.getImuRpyArray();
+        if (!robot.isConnected() || robot.getCurrentMotionStateEnum() != mirrorme_robot_sdk::MotionState::Developing ||
+            !robot.getJointStates(&frame) || frame.age_ms > 100 || frame.joints.size() != 16 ||
+            !rpy || !(std::abs((*rpy)[0]) < 0.6f && std::abs((*rpy)[1]) < 0.6f)) {
+            throw std::runtime_error("BPW lost joint control, fresh feedback or upright attitude");
+        }
+        const float elapsed = std::chrono::duration<float>(Clock::now() - start).count();
+        // Rise for 3 s, hold for 2 s, lower for 3 s and settle before releasing torque.
+        const float phase = std::clamp(std::min(elapsed, 8.f - elapsed) / 3.f, 0.f, 1.f);
+        const float blend = phase * phase * (3.f - 2.f * phase);
+        const bool first = folded.empty();
+        const bool settled = (elapsed >= 4.f && elapsed <= 5.f) || elapsed >= 8.5f;
+        for (size_t i = 0; i < frame.joints.size(); ++i) {
+            const auto& joint = frame.joints[i];
+            if (joint.joint_id != i || !joint.position || !std::isfinite(*joint.position))
+                throw std::runtime_error("Invalid BPW joint feedback");
+            const float q = *joint.position;
+            if (first) {
+                constexpr float limits[] = {0.6108f, 2.6354f, 2.7314f, 0.f};
+                if (i % 4 == 2) {
+                    const float knee = i < 8 ? -q : q;
+                    if (knee <= 1.9f || knee >= 2.88f)
+                        throw std::runtime_error("Start the BPW stand demo in its folded resting pose");
+                }
+                folded.push_back(std::clamp(q, -limits[i % 4], limits[i % 4]));
+            }
+            target[i] = folded[i] + blend * (stand[i] - folded[i]);
+            if (i % 4 != 3 && std::abs(target[i] - q) > (settled ? 0.2f : 0.45f))
+                throw std::runtime_error("BPW legs did not track the requested pose");
+        }
+        if (first) std::cout << "BPW: standing up, holding for 2 s, then lowering" << std::endl;
+        if (!robot.setJointCommand(kp, target, kd, zero, zero)) throw std::runtime_error("Failed to send BPW joint frame");
+        if (elapsed >= 8.5f) break;
+        std::this_thread::sleep_for(10ms);
+    }
+    if (!robot.setZeroJointCommand()) throw std::runtime_error("Failed to release BPW joint control");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -214,20 +273,37 @@ int main(int argc, char** argv) {
               << std::endl;
 
     if (!joint_level_control.connect()) {
-        std::cerr << "failed to connect joint level control; BPW joint control is unsupported" << std::endl;
+        std::cerr << "failed to start joint control" << std::endl;
         return 1;
     }
 
     printRobotVersion(joint_level_control);
     mirrorme_robot_sdk::example::printIdentityAvailability(joint_level_control);
 
-    // connect() starts the TCP subscription asynchronously.  Do not use the
-    // first high-rate UDP state as proof that JointLevelControl is ready to
-    // accept a command: setJointCommand() rejects commands until this TCP
-    // connection has completed its handshake.
     std::cout << "waiting for TCP control connection..." << std::endl;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (!joint_level_control.isConnected()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (std::chrono::steady_clock::now() >= deadline) {
+            std::cerr << "Joint control connection timed out" << std::endl;
+            return 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    if (!joint_level_control.recoverJointControl()) {
+        std::cerr << "Could not establish the joint control zero baseline. "
+                     "If the charger is connected, unplug it, wait for Idle, and rerun this example."
+                  << std::endl;
+        return 1;
+    }
+    if (mirrorme_robot_sdk::example::isBpw(joint_level_control)) {
+        try {
+            runBpwStand(joint_level_control);
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << std::endl;
+            return 1;
+        }
     }
 
     std::array<float, 12> init_pos{};
