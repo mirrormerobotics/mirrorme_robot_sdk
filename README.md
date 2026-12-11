@@ -4,9 +4,9 @@
 
 MirrorMe Robot SDK provides C++ and Python interfaces for robot state queries, motion-level control, and joint-level control.
 
-SDK version: `2.2.1`
+SDK version: `2.2.2`
 
-Documentation updated: `2026-12-02`
+Documentation updated: `2026-12-11`
 
 The current BPX implementation offers three usage modes:
 
@@ -29,7 +29,7 @@ that every model supports every API.
 | --- | --- | --- |
 | BPX (C2) | Model and serial-number queries | Existing motion APIs and 12-joint APIs; individual actions remain model-specific. |
 | BPX-Pro (C2) | Model and serial-number queries | Existing supported motion APIs and 12-joint APIs; bipedal upright/inverted stances are unavailable. |
-| BPW (A2) | Model and serial-number queries | Basic state, dynamic N-axis joint/temperature feedback, and motion control: stand, sit, damping, velocity, flat (`Walk=0`) and obstacle crossing (`Rough=16`), plus 16-axis joint control. |
+| BPW (A2) | Model and serial-number queries | Basic state, dynamic N-axis joint/temperature feedback, and motion control: stand, sit, carry mode, damping, velocity, flat (`Walk=0`) and obstacle crossing (`Rough=16`), plus 16-axis joint control. |
 
 The network defaults, motion states, gaits, velocity limits, state rates, and
 robot time-sync behavior below describe the current BPX-family protocol and the
@@ -59,7 +59,7 @@ if not motion.setRough():
     print("Rough gait unsupported or SDK not connected")
 ```
 
-BPW accepts stand, sit, damping, velocity and the two gait selectors above.
+BPW accepts stand, sit, carry mode, damping, velocity and the two gait selectors above.
 Charging sit, pose tracking, recovery, flips, jumps and the other BPX gait actions
 are unsupported.
 Legacy void selectors retain their return type; rejected BPW requests leave the
@@ -316,6 +316,7 @@ Motion state `mirrorme_robot_sdk::MotionState`:
 | `SitDown`    | `3`       | Lying down in progress.  |
 | `Motion`     | `6`       | In motion.               |
 | `Developing` | `7` | SDK joint control active. |
+| `JointLocking` | `8` | Carry mode (joint locking) active. |
 | `ChargingSitDown` | `24` | Charging sit-down in progress. |
 
 Gait `mirrorme_robot_sdk::MotionGait`:
@@ -666,6 +667,7 @@ Control APIs:
 | `setStandUp()`                             | Requests stand mode.                                                                   |
 | `setSitDown()`                             | Requests sit mode.                                                                     |
 | `setChargingSitDown()` | Requests charging sit-down; returns whether the command was sent. |
+| `setCarryMode(bool enabled)` | Enables or disables carry mode (joint locking) on BPX, BPX-Pro, and BPW; returns whether the command was sent. |
 | `setDamping()`                             | Requests joint damping mode.                                                           |
 
 The unimplemented Python placeholder `setUpright()` has been removed. Use
@@ -680,6 +682,8 @@ After entering damping, the current state is `Passive` and `getLastMotionState()
 reports `ChargingSitDown`. These are existing motion-state feedback fields (up to
 10 Hz). Previous state is not a completion flag: a damping request or safety protection
 can also interrupt the action. Charger insertion is reported separately by `getChargerIn1/2()`, and the hard estop switch state by `getHardEstop()`.
+
+Call `setCarryMode(bool enabled)` on BPX, BPX-Pro, or BPW (requires matching firmware) to enable or disable carry mode (joint locking). On unsupported/older robot firmware, `setCarryMode()` returns `false` with a stderr diagnostic without sending a command or disrupting the active control session. On supporting firmware, `setCarryMode(true)` sends target state `8` (`MotionState::JointLocking`), Walk gait, and zero velocity; from `MotionState::LyingDown` the robot enters carry mode directly, and from motion/standing states it stops, returns to a sit-capable gait, lies down, and locks. `setCarryMode(false)` sends target state `0` (`MotionState::LyingDown`) with zero velocity to release carry mode (or cancel a pending lock during sit-down) back to lying down. `true` means sent, not entered or released; observe `MotionState::JointLocking` (`8`) via `getCurrentMotionState()` / `getLastMotionState()`. Disconnecting or reconnecting keeps an active carry-mode lock until explicitly disabled with `setCarryMode(false)`, released by App/keyboard, or interrupted by damping/safety/charging interlocks.
 
 Call `setTumbler()` on BPX/BPX-Pro while the robot is in `MotionState::LyingDown`
 to request self-righting recovery. Each call sends one recovery request with six
@@ -714,7 +718,7 @@ With the updated motion controller, a gap of 200 ms (default) in valid SDK veloc
 
 A new `Navigator` selection starts a new velocity generation. After the
 SDK request succeeds, or after the SDK receives the App's selection in feedback,
-call `setVelocity()` with a fresh command. The robot holds zero velocity until the SDK
+call `setVelocity()` or `setPose()` with a fresh command. The robot holds zero motion until the SDK
 sends a command for this selection. `getControlMode()` reports the current source.
 
 C++ request on an established motion connection:
@@ -795,8 +799,8 @@ BPX and BPX-Pro support `setPoseTracking()` while already in `MotionState::Motio
 
 `setPose(x, y, z, r)` accepts four finite normalized values in `[-1, 1]` in both C++ and Python; `r` is the yaw input. These are not pose values in meters or radians.
 
-- `setPose()` always uses normalized control and does not change the selected velocity source. No velocity-control flag setup is needed.
-- It returns `false` for invalid values, an unavailable connection, or unless pose tracking was selected in the current connection and no other gait has since been selected. Rejected input preserves the last valid command. Python raises `TypeError` for incorrect argument counts or types.
+- `setPose()` always uses normalized control and does not change the selected velocity source. When explicit velocity-source switching is active on the robot, `Navigator` must be selected before sending pose commands; a fresh `setPose()` works immediately after selecting `Navigator` without a preceding `setVelocity()` call.
+- It returns `false` for invalid values, an unavailable connection, inactive `Navigator` control when velocity-source switching is active, or unless pose tracking was selected in the current connection and no other gait has since been selected. Rejected input preserves the last valid command. Python raises `TypeError` for incorrect argument counts or types.
 - The SDK periodically resends the latest input until replaced. `setPose()` does not wait for gait feedback. Use it for pose input and use `setVelocity()` for walking velocity.
 - `setPose(0, 0, 0, 0)` requests neutral input. Leaving pose tracking with `setWalk()` or another gait selector clears all six axes; the next `setVelocity()` uses absolute velocity values. Wait for gait feedback before sending nonzero walking velocity.
 - Disconnect clears all six axes. Select pose tracking again after reconnecting.
@@ -805,7 +809,7 @@ Complete examples: [C++](example/pose_tracking_example.cpp), [Python](example/po
 
 Both examples use the shared command-line parser and defaults, supporting `--robot-ip`, `--state-port` (alias `--robot-state-port`), `--tcp-local-port`, `--state-rate`, and `-h/--help`:
 
-After connecting, the examples call `setStandUp()` and wait for `Motion` feedback before entering pose tracking and sweeping `x → y → z → r` one channel at a time. Each channel first holds `-1000` for one second, then increases linearly to `1000` over three seconds, with updates every 20 ms (151 values). All other channels stay zero. Values are divided by `1000` before sending normalized SDK input; the terminal prints the original `x/y/z/r` values, where `r` is the SDK `yaw` channel. The `1000` endpoint is held for one second, followed by zero input for one second before the next channel. The final channel also pauses at zero for one second before returning to `Walk`. The examples then call `setSitDown()` to lie down and wait for `LyingDown` feedback before disconnecting and exiting. Standing and lying down each have a ten-second completion timeout; a timeout or send failure stops the sequence and disconnects.
+After connecting, the examples request `Navigator` control, call `setStandUp()`, and wait for `Motion` feedback before entering pose tracking and sweeping `x → y → z → r` one channel at a time. Each channel first holds `-1000` for one second, then increases linearly to `1000` over three seconds, with updates every 20 ms (151 values). All other channels stay zero. Values are divided by `1000` before sending normalized SDK input; the terminal prints the original `x/y/z/r` values, where `r` is the SDK `yaw` channel. The `1000` endpoint is held for one second, followed by zero input for one second before the next channel. The final channel also pauses at zero for one second before returning to `Walk`. The examples then call `setSitDown()` to lie down, wait for `LyingDown` feedback, restore `RemoteControl`, and disconnect. Standing and lying down each have a ten-second completion timeout; a timeout or send failure stops the sequence, restores `RemoteControl`, and disconnects.
 
 ```bash
 ./build/pose_tracking_example --robot-ip <ROBOT_IP> --state-rate 100
@@ -1200,6 +1204,21 @@ if motion.getCurrentGait() == mirrorme_robot_sdk.MotionGait.Tumbler:
     print("self-righting in progress")
 ```
 
+Python 2.2.2 adds `MotionLevelControl.setCarryMode(enabled: bool) -> bool` and
+`MotionState.JointLocking = 8` for enabling or disabling carry mode on BPX,
+BPX-Pro, and BPW (requires matching firmware):
+
+```python
+# Enable carry mode (joint locking).
+if motion.setCarryMode(True):
+    # Poll feedback until the robot reports JointLocking (8).
+    if motion.getCurrentMotionState() == mirrorme_robot_sdk.MotionState.JointLocking:
+        print("carry mode active")
+
+# Release carry mode back to LyingDown (0).
+motion.setCarryMode(False)
+```
+
 Python method names match the C++ SDK. Read APIs return a
 `list`, `dict`, `int`, or `float` on success, and `None` when no valid data has been received yet. `getLegOdom()` returns a dict with `velocity_body`, `position`, `orientation`, and `angular_velocity` lists. Each sequence in a full frame takes one value per joint. For a connected client in Developing state:
 
@@ -1250,7 +1269,7 @@ example command (limits `[2.5, 0.5, 2.0]`).
 On BPW, use `gait walk` for flat and `gait rough` for obstacle crossing; unsupported
 actions return an error. On other models, `gait rough` reports unsupported.
 
-Commands include `zero`, `stand`, `stand-spin`, `tumbler`, `sit`, `charging-sit`, `damping`, `stop`, `velocity X Y YAW`, `velocity-control on|off`, and `gait NAME`. For BPX, `jump up|front|back|left|right` selects the five jump directions. Available actions depend on the robot model. Use the client’s `-h`/`--help` to view all commands without connecting. While connected, use `help` to list commands and gait/jump choices; `quit` (or `shutdown`) stops the server. An `OK` response means the server handled the command, not that the robot completed the action.
+Commands include `zero`, `stand`, `stand-spin`, `tumbler`, `sit`, `charging-sit`, `carry on|off`, `damping`, `stop`, `velocity X Y YAW`, `velocity-control on|off`, and `gait NAME`. For BPX, `jump up|front|back|left|right` selects the five jump directions. Available actions depend on the robot model. Use the client’s `-h`/`--help` to view all commands without connecting. While connected, use `help` to list commands and gait/jump choices; `quit` (or `shutdown`) stops the server. An `OK` response means the server handled the command, not that the robot completed the action.
 `velocity-control on` requests `Navigator` and returns `OK` only after the robot accepts the request, including when `Navigator` is already selected. Send a fresh `velocity` command after each successful request. `velocity` sends absolute velocity values only when the robot reports `Navigator`. Firmware without velocity-source feedback cannot use these commands. `velocity-control off` selects `RemoteControl`. `stop` sends zero velocity before selecting `RemoteControl`.
 
 `stand-spin` starts an asynchronous stand-up and in-place rotation sequence. It waits for fresh `Motion` and `Walk` feedback, commands yaw at `1.0 rad/s` for 3 seconds, then commands zero velocity and remains standing. While it is active, other motion commands are rejected; `status` remains available and `stop` cancels the sequence. The server starts the action only after the robot confirms `Navigator`, and restores `RemoteControl` afterwards. Stand-up and Walk confirmation each time out after 10 seconds; connection loss or motion feedback stalled for 1 second stops the sequence and is logged by the server.
@@ -1273,6 +1292,20 @@ python3 example/motion_level_control_client_example.py status
 
 `tumbler` calls `setTumbler()` in both server implementations. Send it while the
 robot is lying down; `status` reports `gait=11(Tumbler)` during recovery.
+
+`carry on` and `carry off` call `setCarryMode(true)` and `setCarryMode(false)` in both
+server implementations (BPX, BPX-Pro, and BPW; requires matching firmware). Query `status`
+to observe `motion_state=8(JointLocking)` while locked, or `last_motion_state=8(JointLocking)`
+after releasing back to `LyingDown`.
+
+```bash
+./build/motion_level_control_client_example carry on
+./build/motion_level_control_client_example status
+./build/motion_level_control_client_example carry off
+python3 example/motion_level_control_client_example.py carry on
+python3 example/motion_level_control_client_example.py status
+python3 example/motion_level_control_client_example.py carry off
+```
 
 ## License
 

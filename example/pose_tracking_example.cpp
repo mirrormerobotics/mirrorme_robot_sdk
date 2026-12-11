@@ -70,11 +70,20 @@ int main(int argc, char** argv) {
               << " state_port=" << options.robot_state_port
               << " tcp_local_port=" << options.tcp_local_port
               << " state_rate=" << options.state_rate_hz << '\n';
+    bool navigator_selected = false;
     try {
         if (!motion.connect()) throw std::runtime_error("connection failed");
+        WaitUntil([&] { return motion.isConnected(); }, "connection timeout", kPostureTimeout);
         const auto model = motion.getRobotModelValue();
         if (model && *model == mirrorme_robot_sdk::RobotModel::BPW)
             throw std::runtime_error("pose tracking is unsupported on BPW; use the motion example with walk/rough");
+        const auto nav_result = motion.setControlMode(mirrorme_robot_sdk::ControlMode::Navigator);
+        if (nav_result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+            throw std::runtime_error("Navigator velocity source request failed (result=" +
+                                     std::to_string(static_cast<unsigned>(nav_result)) + ")");
+        }
+        navigator_selected = true;
+        std::cout << "velocity source: Navigator" << std::endl;
         std::cout << "request stand-up" << std::endl;
         WaitUntil([&] { return motion.setStandUp(); }, "stand-up request failed");
         WaitUntil([&] {
@@ -99,9 +108,21 @@ int main(int argc, char** argv) {
         WaitUntil([&] {
             return motion.getCurrentMotionStateEnum() == mirrorme_robot_sdk::MotionState::LyingDown;
         }, "robot did not finish lying down", kPostureTimeout);
+        if (navigator_selected && motion.isConnected()) {
+            const auto rc_result = motion.setControlMode(mirrorme_robot_sdk::ControlMode::RemoteControl);
+            if (rc_result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
+                throw std::runtime_error("RemoteControl velocity source request failed (result=" +
+                                         std::to_string(static_cast<unsigned>(rc_result)) + ")");
+            }
+            navigator_selected = false;
+            std::cout << "velocity source: RemoteControl" << std::endl;
+        }
         std::cout << "lying-down complete" << std::endl;
     } catch (const std::exception& error) {
         motion.setPose(0.0f, 0.0f, 0.0f, 0.0f);
+        if (navigator_selected && motion.isConnected()) {
+            motion.setControlMode(mirrorme_robot_sdk::ControlMode::RemoteControl);
+        }
         motion.disconnect();
         std::cerr << error.what() << '\n';
         return 1;

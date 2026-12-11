@@ -7,7 +7,7 @@
 
 namespace mirrorme_robot_sdk {
 
-// BPW supports Walk/Rough, velocity, stand-up, sit-down and damping only.
+// BPW supports Walk/Rough, velocity, stand-up, sit-down, carry mode and damping only.
 // Other motion actions are rejected with an English stderr diagnostic.
 class MotionLevelControl : public RequestRobotState {
 public:
@@ -19,7 +19,7 @@ public:
 
     // Wait for the robot to acknowledge the requested velocity source on the
     // active motion connection. Timeout means the outcome may be unknown.
-    // When selecting Navigator, send a new setVelocity() after success.
+    // When selecting Navigator, send a new setVelocity() or setPose() after success.
     ControlModeSwitchResult setControlMode(ControlMode mode);
 
     void setMotionCommandRate(uint16_t rate_hz);
@@ -44,8 +44,10 @@ public:
     // Sends [x, y, r, z, 0, 0] to the controller; unused channels stay zero.
     // Each value must be finite and in [-1, 1]; these are not SI pose values.
     // The robot applies its pose-axis mapping (including X/Y swap and X inversion).
-    // Requires setPoseTracking() in the current connection; returns false on
-    // invalid input, an unavailable session, another selected gait, or send failure.
+    // Requires setPoseTracking() in the current connection, and Navigator
+    // control when explicit velocity-source switching is active; returns false
+    // on invalid input, an unavailable session, inactive Navigator control,
+    // another selected gait, or send failure.
     // Uses normalized control; setVelocity() always uses absolute velocity values.
     bool setPose(float x, float y, float z, float r);
     // Jump/flip calls immediately send one zero-axis motion request. Repeated
@@ -73,6 +75,15 @@ public:
     // Request charging sit-down. A successful send does not mean completion;
     // observe MotionState::ChargingSitDown through the motion-state getters.
     bool setChargingSitDown();
+    // Enable or disable carry mode (joint locking) on BPX, BPX-Pro, and BPW.
+    // Requires robot firmware advertising carry mode support; on unsupported
+    // firmware, returns false with a stderr diagnostic without sending UDP
+    // packets or altering the active command.
+    // True means the request was sent, not entered or released; observe
+    // MotionState::JointLocking through the motion-state getters.
+    // Disconnecting keeps an active carry-mode lock until explicitly disabled,
+    // released by App/keyboard, or interrupted by safety/damping.
+    bool setCarryMode(bool enabled);
     bool setDamping();
 
 private:

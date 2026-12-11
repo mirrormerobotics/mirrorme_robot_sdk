@@ -9,6 +9,22 @@
 
 ## [未发布]
 
+## [2.2.2] - 2026-12-11
+
+### 修复
+
+- 修复切换到 `Navigator` 后若未先调用 `setVelocity()`，直接进入原地模式并调用 `MotionLevelControl::setPose()` 返回 `false` 且机器狗不动作的问题；切换到 `Navigator` 后现可直接下发姿态指令。
+- 更新 C++ 和 Python 的 `pose_tracking_example` 示例，在执行原地姿态演示前申请 `Navigator` 控制权，并在退出时恢复 `RemoteControl`。
+
+### 新增
+
+- C++ 和 Python 新增 `MotionLevelControl::setCarryMode(bool enabled)` 与 `MotionState::JointLocking`（`8`），用于在 BPX、BPX-Pro 和 BPW 上开启或关闭搬运模式（关节锁定，需要配套固件；连接不支持该功能的旧固件时在本地打印错误并返回 `false`，不改变当前活跃指令）。断线或重连均保持已开启的搬运锁定，直至显式关闭、由 App/键盘解除，或被阻尼、安全保护及充电联锁中断。
+- C++ 和 Python 运动 server/client 示例新增 `carry on|off` 命令及 `JointLocking` 状态名显示。
+
+### 变更
+
+- 同步更新 2.2.2 对应的 Linux x86_64/aarch64、Windows x86_64 和 macOS arm64 预编译 SDK 库、头文件、Python 绑定、类型存根、示例及全平台预编译 wheel（CPython 3.8–3.15）。
+
 ## [2.2.1] - 2026-12-03
 
 ### 修复
@@ -386,7 +402,8 @@
 - 首次提供用于机器人状态查询、运动级控制和关节级控制的 C++ SDK。
 - 首次提供 Linux x86_64 和 aarch64 共享库、CMake 配置及 C++ 示例。
 
-[未发布]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.1...HEAD
+[未发布]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.2...HEAD
+[2.2.2]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.0.0...v2.2.1
 [2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/cafa332...v2.0.0
 [1.0.11]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.10...v1.0.11

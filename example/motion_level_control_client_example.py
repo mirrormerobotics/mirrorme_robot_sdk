@@ -29,6 +29,7 @@ def parse_args():
             "  tumbler                      Request self-righting recovery while lying down\n"
             "  sit                          Sit down\n"
             "  charging-sit                 Request charging sit-down\n"
+            "  carry on|off                 Enable or disable carry mode (joint locking)\n"
             "  damping                      Enter damping mode\n"
             "  stop                         Set velocity to zero and select RemoteControl\n"
             "  status                       Query connection, SN, model, control mode,\n"

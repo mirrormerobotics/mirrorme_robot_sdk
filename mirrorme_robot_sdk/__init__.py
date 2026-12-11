@@ -86,6 +86,7 @@ class MotionState(IntEnum):
     SitDown = _native.MOTION_STATE_SIT_DOWN
     Developing = _native.MOTION_STATE_DEVELOPING
     Motion = _native.MOTION_STATE_MOTION
+    JointLocking = _native.MOTION_STATE_JOINT_LOCKING
     ChargingSitDown = _native.MOTION_STATE_CHARGING_SIT_DOWN
 
 

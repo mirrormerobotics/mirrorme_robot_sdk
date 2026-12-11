@@ -239,6 +239,7 @@ private:
     bool getBpwJointControlGrant(uint64_t& token, uint32_t& topology_revision) const;
     void setControlModeStateHandler(std::function<void(ControlMode, uint32_t)> handler);
     bool supportsControlModeSwitch() const;
+    bool supportsCarryMode() const;
     ControlModeSwitchResult switchControlMode(
         ControlMode mode,
         const std::function<ControlModeSwitchResult()>& before_request);

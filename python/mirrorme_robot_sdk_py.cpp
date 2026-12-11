@@ -866,6 +866,22 @@ MOTION_BOOL_METHOD(motion_set_sit_down, setSitDown)
 MOTION_BOOL_METHOD(motion_set_charging_sit_down, setChargingSitDown)
 MOTION_BOOL_METHOD(motion_set_damping, setDamping)
 
+PyObject* motion_set_carry_mode(PyObject* self, PyObject* args) {
+    MotionLevelControl* cpp = motion_cpp(self);
+    if (!cpp) {
+        return nullptr;
+    }
+    PyObject* enabled = nullptr;
+    if (!PyArg_ParseTuple(args, "O", &enabled)) {
+        return nullptr;
+    }
+    const int truth = PyObject_IsTrue(enabled);
+    if (truth < 0) {
+        return nullptr;
+    }
+    return py_bool(cpp->setCarryMode(truth != 0));
+}
+
 PyObject* joint_recover_control(PyObject* self, PyObject* args) {
     int timeout_ms = 6000;
     if (!PyArg_ParseTuple(args, "|i:recoverJointControl", &timeout_ms)) return nullptr;
@@ -1147,6 +1163,8 @@ PyMethodDef MotionMethods[] = {
     METHOD("setSitDown", motion_set_sit_down, METH_NOARGS, nullptr),
     METHOD("setChargingSitDown", motion_set_charging_sit_down, METH_NOARGS,
            "Request charging sit-down; True means sent, not completed. Read motion-state feedback for progress."),
+    METHOD("setCarryMode", motion_set_carry_mode, METH_VARARGS,
+           "Enable or disable carry mode (joint locking) on BPX, BPX-Pro, and BPW; False when disconnected or unsupported by robot firmware, True means sent."),
     METHOD("setDamping", motion_set_damping, METH_NOARGS, nullptr),
     {nullptr, nullptr, 0, nullptr},
 };
@@ -1315,6 +1333,7 @@ PyMODINIT_FUNC PyInit__mirrorme_robot_sdk() {
     add_int_constant(module, "MOTION_STATE_STANDING_UP", static_cast<long>(mirrorme_robot_sdk::MotionState::StandingUp));
     add_int_constant(module, "MOTION_STATE_PASSIVE", static_cast<long>(mirrorme_robot_sdk::MotionState::Passive));
     add_int_constant(module, "MOTION_STATE_SIT_DOWN", static_cast<long>(mirrorme_robot_sdk::MotionState::SitDown));
+    add_int_constant(module, "MOTION_STATE_JOINT_LOCKING", static_cast<long>(mirrorme_robot_sdk::MotionState::JointLocking));
     add_int_constant(module, "MOTION_STATE_CHARGING_SIT_DOWN", static_cast<long>(mirrorme_robot_sdk::MotionState::ChargingSitDown));
     add_int_constant(module, "MOTION_STATE_DEVELOPING", static_cast<long>(mirrorme_robot_sdk::MotionState::Developing));
     add_int_constant(module, "MOTION_STATE_MOTION", static_cast<long>(mirrorme_robot_sdk::MotionState::Motion));

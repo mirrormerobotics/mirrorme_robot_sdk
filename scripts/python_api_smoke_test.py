@@ -14,6 +14,7 @@ assert mirrorme_robot_sdk.MotionGait.Jump == 12
 assert mirrorme_robot_sdk.MotionGait.TrotRun == 15
 assert mirrorme_robot_sdk.MotionGait.Rough == 16
 assert mirrorme_robot_sdk.MotionState.Developing == 7
+assert mirrorme_robot_sdk.MotionState.JointLocking == 8
 assert mirrorme_robot_sdk.MotionState.ChargingSitDown == 24
 
 for kind in (
@@ -59,6 +60,8 @@ assert motion.setRough() is False
 assert motion.setPoseTracking() is False
 assert motion.setPose(0.0, 0.0, 0.0, 0.0) is False
 assert motion.setChargingSitDown() is False
+assert motion.setCarryMode(True) is False
+assert motion.setCarryMode(False) is False
 for name in ("setUpJump", "setFrontJump", "setBackJump", "setLeftJump", "setRightJump"):
     assert callable(getattr(motion, name))
 assert callable(motion.setTrotRun)

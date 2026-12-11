@@ -62,11 +62,18 @@ def main():
         f"tcp_local_port={options.tcp_local_port} "
         f"state_rate={options.state_rate_hz}"
     )
+    navigator_selected = False
     try:
         if not motion.connect():
             raise RuntimeError('connection failed')
+        wait_until(motion.isConnected, 'connection timeout', POSTURE_TIMEOUT)
         if motion.getRobotModel() == mirrorme_robot_sdk.RobotModel.BPW:
             raise RuntimeError('pose tracking is unsupported on BPW; use the motion example with walk/rough')
+        result = motion.setControlMode(mirrorme_robot_sdk.ControlMode.Navigator)
+        if result != mirrorme_robot_sdk.ControlModeSwitchResult.Success:
+            raise RuntimeError(f'Navigator velocity source request failed (result={int(result)})')
+        navigator_selected = True
+        print('velocity source: Navigator', flush=True)
         print('request stand-up', flush=True)
         wait_until(motion.setStandUp, 'stand-up request failed')
         wait_until(lambda: motion.getCurrentMotionState() == mirrorme_robot_sdk.MotionState.Motion,
@@ -85,9 +92,17 @@ def main():
         wait_until(motion.setSitDown, 'lying-down request failed')
         wait_until(lambda: motion.getCurrentMotionState() == mirrorme_robot_sdk.MotionState.LyingDown,
                    'robot did not finish lying down', POSTURE_TIMEOUT)
+        if navigator_selected and motion.isConnected():
+            result = motion.setControlMode(mirrorme_robot_sdk.ControlMode.RemoteControl)
+            if result != mirrorme_robot_sdk.ControlModeSwitchResult.Success:
+                raise RuntimeError(f'RemoteControl velocity source request failed (result={int(result)})')
+            navigator_selected = False
+            print('velocity source: RemoteControl', flush=True)
         print('lying-down complete', flush=True)
     finally:
         motion.setPose(0.0, 0.0, 0.0, 0.0)
+        if navigator_selected and motion.isConnected():
+            motion.setControlMode(mirrorme_robot_sdk.ControlMode.RemoteControl)
         motion.disconnect()
 
 

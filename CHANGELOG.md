@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-12-11
+
+### Fixed
+
+- Fix `MotionLevelControl::setPose()` returning `false` after switching to `Navigator` without a preceding `setVelocity()` call; entering pose tracking and sending pose inputs now works directly after selecting `Navigator`.
+- Update the C++ and Python `pose_tracking_example` programs to request `Navigator` control before pose sweeps and restore `RemoteControl` on exit.
+
+### Added
+
+- Add `MotionLevelControl::setCarryMode(bool enabled)` (C++ and Python) and `MotionState::JointLocking` (`8`) for enabling or disabling carry mode (joint locking) on BPX, BPX-Pro, and BPW (requires matching firmware; returns `false` with a stderr diagnostic on unsupported firmware without altering the active command). Disconnecting or reconnecting keeps an active carry-mode lock until explicitly disabled, released by App/keyboard, or interrupted by damping/safety/charging interlocks.
+- Add the `carry on|off` command and `JointLocking` state name formatting to the C++ and Python motion server/client examples.
+
+### Changed
+
+- Refresh the bundled Linux x86_64/aarch64, Windows x86_64, and macOS arm64 SDK libraries, headers, Python bindings, type stubs, examples, and prebuilt wheels (CPython 3.8–3.15) for 2.2.2.
+
 ## [2.2.1] - 2026-12-03
 
 ### Fixed
@@ -455,7 +471,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial Linux x86_64 and aarch64 shared libraries, CMake configuration, and
   C++ examples.
 
-[Unreleased]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.1...HEAD
+[Unreleased]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.2...HEAD
+[2.2.2]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.0.0...v2.2.1
 [2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/cafa332...v2.0.0
 [1.0.11]: https://github.com/mirrormerobotics/bpx_sdk_open/compare/v1.0.10...v1.0.11

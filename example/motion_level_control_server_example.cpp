@@ -114,7 +114,7 @@ void printUsage(const char* program) {
         << "  --listen-port PORT         Client listen port (default: " << kDefaultListenPort << ")\n"
         << "  -h, --help                 Show this help\n"
         << "\n"
-        << "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status,\n"
+        << "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status,\n"
         << "          velocity X Y YAW (requires Navigator), velocity-control on|off,\n"
         << "          gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip,\n"
         << "          jump up|front|back|left|right, quit\n";
@@ -306,6 +306,10 @@ const char* motionStateName(uint8_t state) {
             return "Passive";
         case mirrorme_robot_sdk::MotionState::SitDown:
             return "SitDown";
+        case mirrorme_robot_sdk::MotionState::Developing:
+            return "Developing";
+        case mirrorme_robot_sdk::MotionState::JointLocking:
+            return "JointLocking";
         case mirrorme_robot_sdk::MotionState::ChargingSitDown:
             return "ChargingSitDown";
         case mirrorme_robot_sdk::MotionState::Motion:
@@ -653,7 +657,7 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
 
     const std::string& command = words[0];
     if (command == "help") {
-        *response = "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status, velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown";
+        *response = "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown";
         return false;
     }
 
@@ -704,6 +708,17 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
     if (command == "charging-sit") {
         *response = motion.setChargingSitDown()
             ? "OK charging sit-down command sent" : "ERR charging sit-down command failed";
+        return false;
+    }
+    if (command == "carry") {
+        if (words.size() != 2 || (words[1] != "on" && words[1] != "off")) {
+            *response = "ERR usage: carry on|off";
+            return false;
+        }
+        const bool enabled = words[1] == "on";
+        *response = motion.setCarryMode(enabled)
+            ? "OK carry mode " + words[1] + " command sent"
+            : "ERR carry mode " + words[1] + " command failed";
         return false;
     }
     if (command == "damping") {

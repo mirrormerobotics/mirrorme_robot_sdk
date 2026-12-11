@@ -38,7 +38,7 @@ def parse_args():
     parser = argparse.ArgumentParser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status,\n"
+            "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status,\n"
             "          velocity X Y YAW (requires Navigator), velocity-control on|off,\n"
             "          gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip,\n"
             "          jump up|front|back|left|right, quit"
@@ -260,7 +260,7 @@ def execute_command(motion, sdk_lock, stand_spin, line):
     command = words[0]
     if command == "help":
         return (
-            "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status, "
+            "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, "
             "velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown",
             False,
         )
@@ -307,6 +307,15 @@ def execute_motion_command(motion, words, stand_spin):
     if command == "charging-sit":
         return ("OK charging sit-down command sent" if motion.setChargingSitDown()
                 else "ERR charging sit-down command failed"), False
+    if command == "carry":
+        if len(words) != 2 or words[1] not in ("on", "off"):
+            return "ERR usage: carry on|off", False
+        enabled = words[1] == "on"
+        return (
+            f"OK carry mode {words[1]} command sent"
+            if motion.setCarryMode(enabled)
+            else f"ERR carry mode {words[1]} command failed"
+        ), False
     if command == "damping":
         return ("OK damping command sent" if motion.setDamping() else "ERR damping command failed"), False
     if command == "stop":
