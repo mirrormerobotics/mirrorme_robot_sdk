@@ -21,7 +21,7 @@ def print_identity_availability(robot, show_identity=False):
     elif sn is None or model is None:
         print("robot identity: <unavailable>", flush=True)
     if model == mirrorme_robot_sdk.RobotModel.BPW:
-        print("BPW: basic state and motion (walk=flat, rough) supported; "
+        print("BPW: basic state and motion (walk) supported; "
               "fixed 12-joint state/temperature, leg odometry and 12-axis high-rate feedback unsupported; dynamic joint state/temperature feedback is negotiated automatically.", flush=True)
 
 

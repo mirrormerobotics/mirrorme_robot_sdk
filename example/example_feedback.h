@@ -38,7 +38,7 @@ inline void printIdentityAvailability(const RequestRobotState& robot, bool show_
         std::cout << "robot identity: <unavailable>" << std::endl;
     }
     if (isBpw(robot)) {
-        std::cout << "BPW: basic state and motion (walk=flat, rough) supported; "
+        std::cout << "BPW: basic state and motion (walk) supported; "
                      "fixed 12-joint state/temperature, leg odometry and 12-axis high-rate feedback unsupported; dynamic joint state/temperature feedback is negotiated automatically."
                   << std::endl;
     }

@@ -12,8 +12,9 @@ assert mirrorme_robot_sdk.MotionGait.PoseTracking == 7
 assert mirrorme_robot_sdk.MotionGait.Tumbler == 11
 assert mirrorme_robot_sdk.MotionGait.Jump == 12
 assert mirrorme_robot_sdk.MotionGait.TrotRun == 15
-assert mirrorme_robot_sdk.MotionGait.Rough == 16
+assert not hasattr(mirrorme_robot_sdk.MotionGait, "Rough")
 assert mirrorme_robot_sdk.MotionState.Developing == 7
+assert mirrorme_robot_sdk.MotionState.JointLocking == 8
 assert mirrorme_robot_sdk.MotionState.ChargingSitDown == 24
 
 for kind in (
@@ -41,6 +42,7 @@ for name in ("JointState", "JointStates", "JointTemperature", "JointTemperatures
 
 motion = mirrorme_robot_sdk.MotionLevelControl()
 assert not hasattr(motion, "setUpright")
+assert not hasattr(motion, "setRough")
 assert (
     motion.setControlMode(mirrorme_robot_sdk.ControlMode.Unknown)
     is mirrorme_robot_sdk.ControlModeSwitchResult.InvalidMode
@@ -55,10 +57,11 @@ with warnings.catch_warnings(record=True) as caught:
 assert len(caught) == 1 and caught[0].category is DeprecationWarning
 assert "Deprecated" in motion.setVelocityControlFlag.__doc__
 assert motion.setTumbler() is False
-assert motion.setRough() is False
 assert motion.setPoseTracking() is False
 assert motion.setPose(0.0, 0.0, 0.0, 0.0) is False
 assert motion.setChargingSitDown() is False
+assert motion.setCarryMode(True) is False
+assert motion.setCarryMode(False) is False
 for name in ("setUpJump", "setFrontJump", "setBackJump", "setLeftJump", "setRightJump"):
     assert callable(getattr(motion, name))
 assert callable(motion.setTrotRun)
