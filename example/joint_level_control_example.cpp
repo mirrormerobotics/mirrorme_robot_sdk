@@ -116,7 +116,7 @@ bool sendPositionCommand(mirrorme_robot_sdk::JointLevelControl& joint_level_cont
 
 bool runHoldStage(mirrorme_robot_sdk::JointLevelControl& joint_level_control,
                   const std::array<float, 12>& hold_pos,
-                  std::chrono::milliseconds duration,
+                  std::chrono::duration<double> duration,
                   std::chrono::steady_clock::time_point& next_status_print) {
     const auto status_print_period = std::chrono::milliseconds(200);
     const auto start = std::chrono::steady_clock::now();
@@ -182,7 +182,7 @@ bool runMoveStage(mirrorme_robot_sdk::JointLevelControl& joint_level_control,
     return true;
 }
 
-void runBpwStand(mirrorme_robot_sdk::JointLevelControl& robot) {
+void runBpwStand(mirrorme_robot_sdk::JointLevelControl& robot, double hold_seconds) {
     using namespace std::chrono_literals;
     using Clock = std::chrono::steady_clock;
     std::vector<float> kp(16, 150.f), kd(16, 2.5f), zero(16), stand(16), target(16), folded;
@@ -196,6 +196,11 @@ void runBpwStand(mirrorme_robot_sdk::JointLevelControl& robot) {
         kd[base + 3] = 1.f;
     }
 
+    constexpr double rise_seconds = 3.0;
+    constexpr double lower_seconds = 3.0;
+    const double lower_start = rise_seconds + hold_seconds;
+    const double lower_end = lower_start + lower_seconds;
+    const double settle_end = lower_end + 0.5;
     const auto start = Clock::now();
     while (true) {
         mirrorme_robot_sdk::JointStates frame;
@@ -205,12 +210,13 @@ void runBpwStand(mirrorme_robot_sdk::JointLevelControl& robot) {
             !rpy || !(std::abs((*rpy)[0]) < 0.6f && std::abs((*rpy)[1]) < 0.6f)) {
             throw std::runtime_error("BPW lost joint control, fresh feedback or upright attitude");
         }
-        const float elapsed = std::chrono::duration<float>(Clock::now() - start).count();
-        // Rise for 3 s, hold for 2 s, lower for 3 s and settle before releasing torque.
-        const float phase = std::clamp(std::min(elapsed, 8.f - elapsed) / 3.f, 0.f, 1.f);
-        const float blend = phase * phase * (3.f - 2.f * phase);
+        const double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+        const double phase = std::clamp(
+            std::min(elapsed / rise_seconds, (lower_end - elapsed) / lower_seconds), 0.0, 1.0);
+        const float blend = static_cast<float>(phase * phase * (3.0 - 2.0 * phase));
         const bool first = folded.empty();
-        const bool settled = (elapsed >= 4.f && elapsed <= 5.f) || elapsed >= 8.5f;
+        const bool settled = (elapsed >= rise_seconds + 1.0 && elapsed <= lower_start) ||
+                             elapsed >= settle_end;
         for (size_t i = 0; i < frame.joints.size(); ++i) {
             const auto& joint = frame.joints[i];
             if (joint.joint_id != i || !joint.position || !std::isfinite(*joint.position))
@@ -229,9 +235,9 @@ void runBpwStand(mirrorme_robot_sdk::JointLevelControl& robot) {
             if (i % 4 != 3 && std::abs(target[i] - q) > (settled ? 0.2f : 0.45f))
                 throw std::runtime_error("BPW legs did not track the requested pose");
         }
-        if (first) std::cout << "BPW: standing up, holding for 2 s, then lowering" << std::endl;
+        if (first) std::cout << "BPW: standing up, holding for " << hold_seconds << " s, then lowering" << std::endl;
         if (!robot.setJointCommand(kp, target, kd, zero, zero)) throw std::runtime_error("Failed to send BPW joint frame");
-        if (elapsed >= 8.5f) break;
+        if (elapsed >= settle_end) break;
         std::this_thread::sleep_for(10ms);
     }
     if (!robot.setZeroJointCommand()) throw std::runtime_error("Failed to release BPW joint control");
@@ -298,7 +304,7 @@ int main(int argc, char** argv) {
     }
     if (mirrorme_robot_sdk::example::isBpw(joint_level_control)) {
         try {
-            runBpwStand(joint_level_control);
+            runBpwStand(joint_level_control, options.hold_seconds.value_or(2.0));
             return 0;
         } catch (const std::exception& error) {
             std::cerr << error.what() << std::endl;
@@ -329,6 +335,7 @@ int main(int argc, char** argv) {
 
     auto next_status_print = std::chrono::steady_clock::now();
     const auto hold_duration = std::chrono::seconds(1);
+    const auto stand_hold_duration = std::chrono::duration<double>(options.hold_seconds.value_or(1.0));
     const auto move_duration = std::chrono::seconds(2);
 
     std::cout << "hold current joint position for 1s" << std::endl;
@@ -343,8 +350,8 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::cout << "hold first target position for 1s" << std::endl;
-    if (!runHoldStage(joint_level_control, first_target_pos, hold_duration, next_status_print)) {
+    std::cout << "hold first target position for " << stand_hold_duration.count() << " s" << std::endl;
+    if (!runHoldStage(joint_level_control, first_target_pos, stand_hold_duration, next_status_print)) {
         joint_level_control.disconnect();
         return 1;
     }

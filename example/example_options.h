@@ -3,10 +3,12 @@
 
 #include "mirrorme_robot_sdk_config.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace mirrorme_robot_sdk {
@@ -18,10 +20,11 @@ struct Options {
     uint16_t joint_state_port = DEFAULT_CLIENT_JOINT_STATE_UDP_PORT;
     uint16_t tcp_local_port = 0;
     uint16_t state_rate_hz = 100;
+    std::optional<double> hold_seconds;
     bool help_requested = false;
 };
 
-inline void printUsage(const char* program, bool enable_joint_state_port) {
+inline void printUsage(const char* program, bool enable_joint_options) {
     std::cout
         << "Usage: " << program << " [options]\n"
         << "\n"
@@ -31,10 +34,11 @@ inline void printUsage(const char* program, bool enable_joint_state_port) {
         << DEFAULT_CLIENT_ROBOT_STATE_UDP_PORT << ")\n"
         << "  --tcp-local-port PORT      Local TCP port, 0 for automatic selection (default: 0)\n"
         << "  --state-rate HZ            Requested robot state upload rate, 1..1000 (default: 100)\n";
-    if (enable_joint_state_port) {
+    if (enable_joint_options) {
         std::cout
             << "  --joint-state-port PORT    Local UDP port for high-rate joint state (default: "
-            << DEFAULT_CLIENT_JOINT_STATE_UDP_PORT << ")\n";
+            << DEFAULT_CLIENT_JOINT_STATE_UDP_PORT << ")\n"
+            << "  --hold-seconds SECONDS     Standing-pose hold time, non-negative (default: BPX/BPX-Pro 1, BPW 2)\n";
     }
     std::cout
         << "  -h, --help                 Show this help\n";
@@ -63,7 +67,7 @@ inline bool requireValue(int argc, char** argv, int index) {
     return false;
 }
 
-inline bool parseOptions(int argc, char** argv, bool enable_joint_state_port, Options* options) {
+inline bool parseOptions(int argc, char** argv, bool enable_joint_options, Options* options) {
     if (!options) {
         return false;
     }
@@ -71,7 +75,7 @@ inline bool parseOptions(int argc, char** argv, bool enable_joint_state_port, Op
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
-            printUsage(argv[0], enable_joint_state_port);
+            printUsage(argv[0], enable_joint_options);
             options->help_requested = true;
             return true;
         }
@@ -105,7 +109,7 @@ inline bool parseOptions(int argc, char** argv, bool enable_joint_state_port, Op
             }
             continue;
         }
-        if (arg == "--joint-state-port" && enable_joint_state_port) {
+        if (arg == "--joint-state-port" && enable_joint_options) {
             if (!requireValue(argc, argv, i) ||
                 !parseUint16(argv[++i], &options->joint_state_port)) {
                 std::cerr << arg << " expects a port in range 0..65535" << std::endl;
@@ -113,9 +117,21 @@ inline bool parseOptions(int argc, char** argv, bool enable_joint_state_port, Op
             }
             continue;
         }
+        if (arg == "--hold-seconds" && enable_joint_options) {
+            if (!requireValue(argc, argv, i)) return false;
+            const char* value = argv[++i];
+            char* end = nullptr;
+            const double seconds = std::strtod(value, &end);
+            if (end == value || *end != '\0' || !std::isfinite(seconds) || seconds < 0.0) {
+                std::cerr << arg << " expects a finite, non-negative number of seconds" << std::endl;
+                return false;
+            }
+            options->hold_seconds = seconds;
+            continue;
+        }
 
         std::cerr << "Unknown option: " << arg << std::endl;
-        printUsage(argv[0], enable_joint_state_port);
+        printUsage(argv[0], enable_joint_options);
         return false;
     }
 

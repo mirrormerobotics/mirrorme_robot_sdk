@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.3.0] - 2026-12-14
 
+### Added
+
+- Add `--hold-seconds` to the C++ and Python joint control examples. The default hold remains 1 second at the first target pose for BPX and BPX-Pro and 2 seconds in the standing pose for BPW.
+
+### Fixed
+
+- Fix a connection issue that could leave the robot model unavailable after a robot restart. With current firmware, the SDK retries identity retrieval before reporting a state or motion connection as ready.
+
 ### Removed
 
 - Remove `MotionLevelControl::setRough()` and `MotionGait::Rough` (`16`) from the C++ and Python public APIs, type stubs, smoke test, and examples. BPW now unifies walking under `setWalk()` / `MotionGait::Walk` (`0`).

@@ -6,7 +6,7 @@ MirrorMe Robot SDK 提供机器人状态查询、运动级控制和关节级控�
 
 SDK 版本：`2.3.0`
 
-文档更新日期：`2026-12-14`
+文档更新日期：`2026-12-16`
 
 当前 BPX 实现提供三种使用模式：
 
@@ -80,7 +80,14 @@ C++ 和 Python 调用方可统一使用 `JointLevelControl`。连接就绪后，
 
 BPW 按左前、右前、左后、右后排序，每腿依次为髋侧摆、髋俯仰、膝、轮。轮轴使用速度控制，目标位置和 kp 均为零。腿轴 kp 上限为 500，各轴 kd 上限为 50。腿轴和轮轴力矩上限分别为 90 和 40 N·m。
 
-两个关节示例会自动识别机型并执行动作。BPW 从趴卧姿态启动后，12 个腿关节用 3 秒起立、保持 2 秒，再用 3 秒缓慢趴下，稳定后释放力矩。四个轮子的目标速度全程为零。BPX/BPX-Pro 运行原有的 12 轴姿态序列。[Python 示例](example/joint_level_control_example.py) · [C++ 示例](example/joint_level_control_example.cpp)
+两个关节直控示例都会识别机型并运行对应的动作序列。BPW 从趴卧姿态开始，用 3 秒起立，默认保持站立 2 秒，再用 3 秒缓慢趴下，稳定后释放力矩。四个轮子的目标速度全程为零。BPX 和 BPX-Pro 执行 12 轴姿态序列，默认在第一个目标（撑起姿态）保持 1 秒。[Python 示例](example/joint_level_control_example.py) · [C++ 示例](example/joint_level_control_example.cpp)
+
+两个示例都可用 `--hold-seconds SECONDS` 配置上述保持时长，单位为秒，支持非负整数和小数。将 `ROBOT_IP` 设为机器人 IP 后，任选一条命令将保持时长设为 5 秒。
+
+```bash
+./build/joint_level_control_example --robot-ip "$ROBOT_IP" --hold-seconds 5
+python3 example/joint_level_control_example.py --robot-ip "$ROBOT_IP" --hold-seconds 5
+```
 
 ### 动态 N 轴关节位置、速度与力矩
 
@@ -547,7 +554,8 @@ if (sn && model) {
 }
 ```
 
-`connect()` 返回前会尝试同步获取身份信息；查询失败或固件不支持时返回 `false` / `std::nullopt`。
+`connect()` 返回前会尝试同步获取身份信息，自动重连时会重新查询。使用当前固件时，若未收到有效身份应答，SDK 会自动重试，成功后 `isConnected()` 才会返回 `true`。不支持身份查询的旧固件仍可建立状态查询和运动控制连接。
+身份信息不可用时，查询接口返回 `false` / `std::nullopt`。
 空 SN 表示序列号不可用，`Unknown` 表示机型未知。
 连接初始化和自动重连时，成功获取身份信息后打印一次：
 

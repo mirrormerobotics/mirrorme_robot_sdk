@@ -11,6 +11,14 @@
 
 ## [2.3.0] - 2026-12-14
 
+### 新增
+
+- C++ 和 Python 关节直控示例新增 `--hold-seconds` 参数，可设置姿态保持时长。BPX 和 BPX-Pro 默认在第一个目标姿态保持 1 秒，BPW 默认保持站立 2 秒。
+
+### 修复
+
+- 修复机器人重启后 SDK 已连接却持续无法获取机型的问题。使用当前固件时，SDK 会重试获取身份信息，成功后才报告状态查询或运动控制连接就绪。
+
 ### 移除
 
 - 从 C++ 和 Python 公共接口、类型存根、冒烟测试与示例中移除 `MotionLevelControl::setRough()` 和 `MotionGait::Rough`（`16`）。BPW 现统一通过 `setWalk()` / `MotionGait::Walk`（`0`）控制行走。

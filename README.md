@@ -6,7 +6,7 @@ MirrorMe Robot SDK provides C++ and Python interfaces for robot state queries, m
 
 SDK version: `2.3.0`
 
-Documentation updated: `2026-12-14`
+Documentation updated: `2026-12-16`
 
 The current BPX implementation offers three usage modes:
 
@@ -87,7 +87,14 @@ With matching SDK and firmware versions, BPW provides 16-axis joint control by d
 
 BPW uses front left, front right, hind left and hind right order, with hip roll, hip pitch, knee and wheel on each leg. Wheels use velocity control and require zero position target and kp. Maximum leg kp is 500 and maximum kd is 50 on all axes. Leg and wheel torque limits are 90 and 40 N·m respectively.
 
-Both joint examples select the action automatically. On BPW, starting the example from the folded resting pose moves the robot: the 12 leg joints rise for 3 s, hold for 2 s and lower for 3 s before torque is released. All four wheels have zero target velocity throughout. BPX/BPX-Pro run their 12-axis pose sequence. [Python example](example/joint_level_control_example.py) · [C++ example](example/joint_level_control_example.cpp)
+Both joint examples automatically select the sequence for the detected model. BPW starts from the folded resting pose, rises for 3 s, holds the standing pose for 2 s by default, then lowers for 3 s before releasing torque. All four wheels have zero target velocity throughout. BPX and BPX-Pro run a 12-axis pose sequence and hold the first, raised pose for 1 s by default. [Python example](example/joint_level_control_example.py) · [C++ example](example/joint_level_control_example.cpp)
+
+Both examples accept `--hold-seconds SECONDS` to change that hold duration. Use a non-negative number of seconds, including fractional values. With `ROBOT_IP` set to the robot's IP address, either command holds the pose for 5 s.
+
+```bash
+./build/joint_level_control_example --robot-ip "$ROBOT_IP" --hold-seconds 5
+python3 example/joint_level_control_example.py --robot-ip "$ROBOT_IP" --hold-seconds 5
+```
 
 ### Dynamic N-axis joint position, velocity and torque
 
@@ -596,7 +603,8 @@ if (sn && model) {
 }
 ```
 
-`connect()` attempts to retrieve identity synchronously before returning. Getters return `false` / `std::nullopt` if the query fails or the firmware does not support it.
+`connect()` attempts to retrieve identity synchronously before returning. During automatic reconnection, the SDK queries the robot again. With current firmware, a missing identity response causes the SDK to retry before `isConnected()` becomes `true`. Older firmware without identity support can still provide state and motion sessions.
+Identity getters return `false` / `std::nullopt` while identity is unavailable.
 An empty SN means the serial number is unavailable; `Unknown` means the model is unknown.
 Identity is printed once when successfully retrieved during connection setup or automatic reconnection:
 
