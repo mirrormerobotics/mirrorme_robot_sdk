@@ -114,9 +114,9 @@ void printUsage(const char* program) {
         << "  --listen-port PORT         Client listen port (default: " << kDefaultListenPort << ")\n"
         << "  -h, --help                 Show this help\n"
         << "\n"
-        << "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status,\n"
+        << "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status,\n"
         << "          velocity X Y YAW (requires Navigator), velocity-control on|off,\n"
-        << "          gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip,\n"
+        << "          gait walk|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip,\n"
         << "          jump up|front|back|left|right, quit\n";
 }
 
@@ -306,6 +306,10 @@ const char* motionStateName(uint8_t state) {
             return "Passive";
         case mirrorme_robot_sdk::MotionState::SitDown:
             return "SitDown";
+        case mirrorme_robot_sdk::MotionState::Developing:
+            return "Developing";
+        case mirrorme_robot_sdk::MotionState::JointLocking:
+            return "JointLocking";
         case mirrorme_robot_sdk::MotionState::ChargingSitDown:
             return "ChargingSitDown";
         case mirrorme_robot_sdk::MotionState::Motion:
@@ -322,8 +326,6 @@ const char* motionGaitName(uint8_t gait) {
             return "Walk";
         case mirrorme_robot_sdk::MotionGait::TrotRun:
             return "TrotRun";
-        case mirrorme_robot_sdk::MotionGait::Rough:
-            return "Rough";
         case mirrorme_robot_sdk::MotionGait::Bipedal:
             return "Bipedal";
         case mirrorme_robot_sdk::MotionGait::Flip:
@@ -653,7 +655,7 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
 
     const std::string& command = words[0];
     if (command == "help") {
-        *response = "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, damping, stop, status, velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|rough|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown";
+        *response = "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown";
         return false;
     }
 
@@ -671,7 +673,7 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
     if (model && *model == mirrorme_robot_sdk::RobotModel::BPW &&
         (command == "zero" || command == "tumbler" || command == "charging-sit" ||
          command == "jump" || (command == "gait" && words.size() == 2 &&
-                               words[1] != "walk" && words[1] != "rough"))) {
+                               words[1] != "walk"))) {
         *response = "ERR unsupported on BPW: " + line;
         return false;
     }
@@ -704,6 +706,17 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
     if (command == "charging-sit") {
         *response = motion.setChargingSitDown()
             ? "OK charging sit-down command sent" : "ERR charging sit-down command failed";
+        return false;
+    }
+    if (command == "carry") {
+        if (words.size() != 2 || (words[1] != "on" && words[1] != "off")) {
+            *response = "ERR usage: carry on|off";
+            return false;
+        }
+        const bool enabled = words[1] == "on";
+        *response = motion.setCarryMode(enabled)
+            ? "OK carry mode " + words[1] + " command sent"
+            : "ERR carry mode " + words[1] + " command failed";
         return false;
     }
     if (command == "damping") {
@@ -782,11 +795,6 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
             return false;
         }
         const std::string& gait = words[1];
-        if (gait == "rough") {
-            *response = motion.setRough() ? "OK gait command sent"
-                : "ERR rough gait unsupported or not connected (BPW only)";
-            return false;
-        }
         if (gait == "walk") motion.setWalk();
         else if (gait == "trotrun") motion.setTrotRun();
         else if (gait == "run") motion.setRunning();

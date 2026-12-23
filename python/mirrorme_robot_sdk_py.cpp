@@ -859,12 +859,27 @@ PyObject* motion_set_pose(PyObject* self, PyObject* args) {
     }
 
 MOTION_BOOL_METHOD(motion_set_stand_up, setStandUp)
-MOTION_BOOL_METHOD(motion_set_rough, setRough)
 MOTION_BOOL_METHOD(motion_set_tumbler, setTumbler)
 MOTION_BOOL_METHOD(motion_set_pose_tracking, setPoseTracking)
 MOTION_BOOL_METHOD(motion_set_sit_down, setSitDown)
 MOTION_BOOL_METHOD(motion_set_charging_sit_down, setChargingSitDown)
 MOTION_BOOL_METHOD(motion_set_damping, setDamping)
+
+PyObject* motion_set_carry_mode(PyObject* self, PyObject* args) {
+    MotionLevelControl* cpp = motion_cpp(self);
+    if (!cpp) {
+        return nullptr;
+    }
+    PyObject* enabled = nullptr;
+    if (!PyArg_ParseTuple(args, "O", &enabled)) {
+        return nullptr;
+    }
+    const int truth = PyObject_IsTrue(enabled);
+    if (truth < 0) {
+        return nullptr;
+    }
+    return py_bool(cpp->setCarryMode(truth != 0));
+}
 
 PyObject* joint_recover_control(PyObject* self, PyObject* args) {
     int timeout_ms = 6000;
@@ -1121,8 +1136,6 @@ PyMethodDef MotionMethods[] = {
     METHOD("setZeroPositionsFlag", motion_set_zero_positions_flag, METH_NOARGS, nullptr),
     METHOD("setWalk", motion_set_walk, METH_NOARGS, nullptr),
     METHOD("setTrotRun", motion_set_trot_run, METH_NOARGS, "Select BPX-Pro medium-speed gait (15); unsupported on BPW."),
-    METHOD("setRough", motion_set_rough, METH_NOARGS,
-           "Select BPW rough gait (16); False when disconnected or unsupported by the robot model."),
     METHOD("setRunning", motion_set_running, METH_NOARGS, nullptr),
     METHOD("setTumbler", motion_set_tumbler, METH_NOARGS,
            "BPX/BPX-Pro self-righting request from LyingDown; True means sent, not completed."),
@@ -1147,6 +1160,8 @@ PyMethodDef MotionMethods[] = {
     METHOD("setSitDown", motion_set_sit_down, METH_NOARGS, nullptr),
     METHOD("setChargingSitDown", motion_set_charging_sit_down, METH_NOARGS,
            "Request charging sit-down; True means sent, not completed. Read motion-state feedback for progress."),
+    METHOD("setCarryMode", motion_set_carry_mode, METH_VARARGS,
+           "Enable or disable carry mode (joint locking) on BPX, BPX-Pro, and BPW; False when disconnected or unsupported by robot firmware, True means sent."),
     METHOD("setDamping", motion_set_damping, METH_NOARGS, nullptr),
     {nullptr, nullptr, 0, nullptr},
 };
@@ -1315,13 +1330,13 @@ PyMODINIT_FUNC PyInit__mirrorme_robot_sdk() {
     add_int_constant(module, "MOTION_STATE_STANDING_UP", static_cast<long>(mirrorme_robot_sdk::MotionState::StandingUp));
     add_int_constant(module, "MOTION_STATE_PASSIVE", static_cast<long>(mirrorme_robot_sdk::MotionState::Passive));
     add_int_constant(module, "MOTION_STATE_SIT_DOWN", static_cast<long>(mirrorme_robot_sdk::MotionState::SitDown));
+    add_int_constant(module, "MOTION_STATE_JOINT_LOCKING", static_cast<long>(mirrorme_robot_sdk::MotionState::JointLocking));
     add_int_constant(module, "MOTION_STATE_CHARGING_SIT_DOWN", static_cast<long>(mirrorme_robot_sdk::MotionState::ChargingSitDown));
     add_int_constant(module, "MOTION_STATE_DEVELOPING", static_cast<long>(mirrorme_robot_sdk::MotionState::Developing));
     add_int_constant(module, "MOTION_STATE_MOTION", static_cast<long>(mirrorme_robot_sdk::MotionState::Motion));
 
     add_int_constant(module, "MOTION_GAIT_WALK", static_cast<long>(mirrorme_robot_sdk::MotionGait::Walk));
     add_int_constant(module, "MOTION_GAIT_TROT_RUN", static_cast<long>(mirrorme_robot_sdk::MotionGait::TrotRun));
-    add_int_constant(module, "MOTION_GAIT_ROUGH", static_cast<long>(mirrorme_robot_sdk::MotionGait::Rough));
     add_int_constant(module, "MOTION_GAIT_BIPEDAL", static_cast<long>(mirrorme_robot_sdk::MotionGait::Bipedal));
     add_int_constant(module, "MOTION_GAIT_FLIP", static_cast<long>(mirrorme_robot_sdk::MotionGait::Flip));
     add_int_constant(module, "MOTION_GAIT_WALK_PHASE", static_cast<long>(mirrorme_robot_sdk::MotionGait::WalkPhase));

@@ -117,7 +117,7 @@ def run_move_stage(joint_level_control, start_pos, target_pos, duration, next_st
     return next_status_print
 
 
-def run_bpw_stand(robot):
+def run_bpw_stand(robot, hold_seconds):
     # Each phase uses complete FL, FR, HL, HR frames. Wheels have velocity damping only.
     kp = [150., 150., 150., 0.] * 4
     kd = [2.5, 2.5, 2.5, 1.] * 4
@@ -126,6 +126,11 @@ def run_bpw_stand(robot):
     hip = math.acos(0.36 / (2 * 0.225))
     stand = [q for sign in (1, 1, -1, -1) for q in (0., sign * hip, -2 * sign * hip, 0.)]
 
+    rise_seconds = 3.0
+    lower_seconds = 3.0
+    lower_start = rise_seconds + hold_seconds
+    lower_end = lower_start + lower_seconds
+    settle_end = lower_end + 0.5
     start = time.monotonic()
     folded = []
     while True:
@@ -148,20 +153,19 @@ def run_bpw_stand(robot):
                 # Measured crouch angles can sit just outside the permitted target range.
                 limit = (0.6108, 2.6354, 2.7314, 0.)[i % 4]
                 folded.append(max(-limit, min(limit, q)))
-            print("BPW: standing up, holding for 2 s, then lowering", flush=True)
+            print(f"BPW: standing up, holding for {hold_seconds:g} s, then lowering", flush=True)
 
         elapsed = time.monotonic() - start
-        # Rise for 3 s, hold for 2 s, lower for 3 s and settle before releasing torque.
-        phase = max(0., min(elapsed / 3., 1., (8. - elapsed) / 3.))
+        phase = max(0., min(elapsed / rise_seconds, 1., (lower_end - elapsed) / lower_seconds))
         blend = phase * phase * (3. - 2. * phase)
         target = [q + blend * (goal - q) for q, goal in zip(folded, stand)]
         error = max(abs(target[i] - measured[i]) for i in range(16) if i % 4 != 3)
-        settled = 4. <= elapsed <= 5. or elapsed >= 8.5
+        settled = rise_seconds + 1.0 <= elapsed <= lower_start or elapsed >= settle_end
         if error > (0.2 if settled else 0.45):
             raise RuntimeError("BPW legs did not track the requested pose")
         if not robot.setJointCommand(kp, target, kd, zero, zero):
             raise RuntimeError("Failed to send BPW joint frame")
-        if elapsed >= 8.5:
+        if elapsed >= settle_end:
             break
         time.sleep(0.01)
     if not robot.setZeroJointCommand():
@@ -216,7 +220,8 @@ def main():
                 "If the charger is connected, unplug it, wait for Idle, and rerun this example."
             )
         if joint_level_control.getRobotModel() == mirrorme_robot_sdk.RobotModel.BPW:
-            run_bpw_stand(joint_level_control)
+            hold_seconds = 2.0 if options.hold_seconds is None else options.hold_seconds
+            run_bpw_stand(joint_level_control, hold_seconds)
             return
         init_pos = None
         print("waiting for initial high-rate joint position...")
@@ -240,6 +245,7 @@ def main():
 
         next_status_print = time.monotonic()
         hold_duration = 1.0
+        first_target_hold_duration = hold_duration if options.hold_seconds is None else options.hold_seconds
         move_duration = 2.0
 
         print("hold current joint position for 1s")
@@ -259,11 +265,11 @@ def main():
             next_status_print,
         )
 
-        print("hold first target position for 1s")
+        print(f"hold first target position for {first_target_hold_duration:g} s")
         next_status_print = run_hold_stage(
             joint_level_control,
             first_target_pos,
-            hold_duration,
+            first_target_hold_duration,
             next_status_print,
         )
 

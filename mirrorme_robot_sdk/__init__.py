@@ -86,13 +86,13 @@ class MotionState(IntEnum):
     SitDown = _native.MOTION_STATE_SIT_DOWN
     Developing = _native.MOTION_STATE_DEVELOPING
     Motion = _native.MOTION_STATE_MOTION
+    JointLocking = _native.MOTION_STATE_JOINT_LOCKING
     ChargingSitDown = _native.MOTION_STATE_CHARGING_SIT_DOWN
 
 
 class MotionGait(IntEnum):
     Walk = _native.MOTION_GAIT_WALK
     TrotRun = _native.MOTION_GAIT_TROT_RUN
-    Rough = _native.MOTION_GAIT_ROUGH
     Bipedal = _native.MOTION_GAIT_BIPEDAL
     Flip = _native.MOTION_GAIT_FLIP
     WalkPhase = _native.MOTION_GAIT_WALK_PHASE

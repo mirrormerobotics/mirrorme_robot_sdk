@@ -38,6 +38,7 @@ enum class MotionState : uint8_t {
     SitDown = 3,
     Motion = 6,
     Developing = 7,
+    JointLocking = 8,      // Carry mode (joint locking) active.
     ChargingSitDown = 24,  // Charging sit-down in progress; also reported as last state after exit.
 };
 
@@ -49,7 +50,6 @@ enum class MotionGait : uint8_t {
     PoseTracking = 7,
     Running = 8,
     TrotRun = 15,  // BPX-Pro medium-speed gait.
-    Rough = 16,    // BPW rough-terrain gait; flat terrain uses Walk.
     Tumbler = 11,
     Jump = 12,
 };

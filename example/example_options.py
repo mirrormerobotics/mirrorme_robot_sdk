@@ -1,5 +1,7 @@
 import argparse
+import math
 from dataclasses import dataclass
+from typing import Optional
 
 import mirrorme_robot_sdk
 
@@ -11,6 +13,7 @@ class Options:
     joint_state_port: int
     tcp_local_port: int
     state_rate_hz: int
+    hold_seconds: Optional[float] = None
 
 
 def _uint16(text):
@@ -37,7 +40,19 @@ def _state_rate(text):
     return value
 
 
-def parse_options(enable_joint_state_port=False):
+def _hold_seconds(text):
+    try:
+        if not text.isascii() or "_" in text:
+            raise ValueError
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected a finite non-negative number of seconds") from exc
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("expected a finite non-negative number of seconds")
+    return value
+
+
+def parse_options(enable_joint_options=False):
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--robot-ip",
@@ -68,7 +83,7 @@ def parse_options(enable_joint_state_port=False):
         default=100,
         help="Requested robot state upload rate, 1..1000 (default: 100)",
     )
-    if enable_joint_state_port:
+    if enable_joint_options:
         parser.add_argument(
             "--joint-state-port",
             type=_uint16,
@@ -78,8 +93,16 @@ def parse_options(enable_joint_state_port=False):
                 f"(default: {mirrorme_robot_sdk.DEFAULT_CLIENT_JOINT_STATE_UDP_PORT})"
             ),
         )
+        parser.add_argument(
+            "--hold-seconds",
+            type=_hold_seconds,
+            help="Target pose hold duration in seconds (default: BPX/BPX-Pro 1, BPW 2)",
+        )
     else:
-        parser.set_defaults(joint_state_port=mirrorme_robot_sdk.DEFAULT_CLIENT_JOINT_STATE_UDP_PORT)
+        parser.set_defaults(
+            joint_state_port=mirrorme_robot_sdk.DEFAULT_CLIENT_JOINT_STATE_UDP_PORT,
+            hold_seconds=None,
+        )
 
     args = parser.parse_args()
     return Options(
@@ -88,4 +111,5 @@ def parse_options(enable_joint_state_port=False):
         joint_state_port=args.joint_state_port,
         tcp_local_port=args.tcp_local_port,
         state_rate_hz=args.state_rate_hz,
+        hold_seconds=args.hold_seconds,
     )
