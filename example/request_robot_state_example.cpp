@@ -189,8 +189,9 @@ int main(int argc, char** argv) {
         } else {
             mirrorme_robot_sdk::RobotModel model;
             if (robot_state.getRobotModel(&model)) last_model = model;
-            const bool bpw = last_model && *last_model == mirrorme_robot_sdk::RobotModel::BPW;
+            const bool bpw = last_model && mirrorme_robot_sdk::example::isBpw(*last_model);
             std::cout << "  control_mode=" << mirrorme_robot_sdk::example::formatControlMode(robot_state) << std::endl;
+            std::cout << "  " << mirrorme_robot_sdk::example::formatWifiStatus(robot_state) << std::endl;
             mirrorme_robot_sdk::example::printJointStates(robot_state);
             std::vector<float> position, velocity, torque;
             const bool has_position = robot_state.getJointPosition(position);

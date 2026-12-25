@@ -3,16 +3,38 @@
 
 #include "request_robot_state.h"
 
-#include <iostream>
+#include <cstdint>
+#include <ctime>
 #include <iomanip>
+#include <iostream>
+#include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 
 namespace mirrorme_robot_sdk::example {
 
+inline constexpr bool isBpw(RobotModel model) {
+    return model == RobotModel::BPW || model == RobotModel::BPWAuto;
+}
+
 inline bool isBpw(const RequestRobotState& robot) {
     const auto model = robot.getRobotModelValue();
-    return model && *model == RobotModel::BPW;
+    return model && isBpw(*model);
+}
+
+inline constexpr bool isKnownModel(RobotModel model) {
+    return model == RobotModel::BPX || model == RobotModel::BPXPro || isBpw(model);
+}
+
+inline constexpr const char* modelName(RobotModel model) {
+    switch (model) {
+        case RobotModel::BPX: return "BPX";
+        case RobotModel::BPXPro: return "BPX-Pro";
+        case RobotModel::BPW: return "BPW";
+        case RobotModel::BPWAuto: return "BPW-Auto";
+        default: return "Unknown";
+    }
 }
 
 inline void printIdentityAvailability(const RequestRobotState& robot, bool show_identity = false) {
@@ -20,25 +42,16 @@ inline void printIdentityAvailability(const RequestRobotState& robot, bool show_
     const auto model = robot.getRobotModelValue();
     // Other examples keep relying on the SDK's identity log on connect().
     if (show_identity) {
-        const char* model_name = "Unknown";
-        if (model) {
-            switch (*model) {
-                case RobotModel::BPX: model_name = "BPX"; break;
-                case RobotModel::BPXPro: model_name = "BPXPro"; break;
-                case RobotModel::BPW: model_name = "BPW"; break;
-                case RobotModel::Unknown: break;
-            }
-        }
         std::cout << "robot identity: serial_number="
                   << (sn ? (sn->empty() ? "<empty>" : *sn) : "<unavailable>") << " model=";
-        if (model) std::cout << model_name << " (" << static_cast<unsigned>(*model) << ')';
+        if (model) std::cout << modelName(*model) << " (" << static_cast<unsigned>(*model) << ')';
         else std::cout << "<unavailable>";
         std::cout << std::endl;
     } else if (!sn || !model) {
         std::cout << "robot identity: <unavailable>" << std::endl;
     }
-    if (isBpw(robot)) {
-        std::cout << "BPW: basic state and motion (walk) supported; "
+    if (model && isBpw(*model)) {
+        std::cout << modelName(*model) << ": basic state and motion (walk) supported; "
                      "fixed 12-joint state/temperature, leg odometry and 12-axis high-rate feedback unsupported; dynamic joint state/temperature feedback is negotiated automatically."
                   << std::endl;
     }
@@ -54,6 +67,50 @@ inline std::string formatControlMode(const RequestRobotState& robot) {
         case ControlMode::Unknown: break;
     }
     return std::string(name) + " (" + std::to_string(static_cast<unsigned>(mode)) + ")";
+}
+
+inline std::string formatWifiSampleTime(const std::optional<uint64_t>& unix_ms) {
+    if (!unix_ms) return "<unavailable>";
+    const auto seconds = *unix_ms / 1000;
+    if (seconds > (std::numeric_limits<std::time_t>::max)()) return "<unavailable>";
+    const auto timestamp = static_cast<std::time_t>(seconds);
+    std::tm local{};
+#ifdef _WIN32
+    if (localtime_s(&local, &timestamp) != 0) return "<unavailable>";
+#else
+    if (!localtime_r(&timestamp, &local)) return "<unavailable>";
+#endif
+    if (local.tm_year > 9999 - 1900) return "<unavailable>";
+
+    std::ostringstream out;
+    out << '"' << std::put_time(&local, "%Y-%m-%d %H:%M:%S") << '.'
+        << std::setw(3) << std::setfill('0') << (*unix_ms % 1000)
+        << std::put_time(&local, " %z") << '"';
+    return out.str();
+}
+
+inline std::string formatWifiStatus(const RequestRobotState& robot) {
+    const auto wifi = robot.getWifiStatusValue();
+    if (!wifi) return "wifi=<unavailable>";
+    std::ostringstream out;
+    out << "wifi_connected=" << (wifi->connected ? (*wifi->connected ? "true" : "false") : "<unavailable>")
+        << " signal_quality=" << (wifi->signal_quality ? std::to_string(*wifi->signal_quality) + "%" : "<unavailable>")
+        << " rssi=" << (wifi->rssi_dbm ? std::to_string(*wifi->rssi_dbm) + " dBm" : "<unavailable>")
+        << " monotonic_timestamp_ms=" << wifi->monotonic_timestamp_ms << " age_ms=" << wifi->age_ms
+        << " unix_timestamp_ms=" << (wifi->unix_timestamp_ms ? std::to_string(*wifi->unix_timestamp_ms) : "<unavailable>")
+        << " sample_time_local=" << formatWifiSampleTime(wifi->unix_timestamp_ms)
+        << " ipv4_address=" << wifi->ipv4_address.value_or("<unavailable>") << " ssid=";
+    if (wifi->ssid) {
+        // Keep arbitrary SSIDs on one line.
+        std::string name = *wifi->ssid;
+        for (char& ch : name) {
+            if (static_cast<unsigned char>(ch) < 32 || ch == 127) ch = '?';
+        }
+        out << std::quoted(name);
+    } else {
+        out << "<unavailable>";
+    }
+    return out.str();
 }
 
 inline std::string formatJointCount(const RequestRobotState& robot) {

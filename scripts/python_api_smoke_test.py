@@ -1,11 +1,12 @@
 """Verify the installed wheel exposes the public Python robot APIs."""
 import warnings
+from typing import Optional, get_type_hints
 
 import mirrorme_robot_sdk
 
 assert isinstance(mirrorme_robot_sdk.__version__, str) and mirrorme_robot_sdk.__version__
 assert [(model.name, model.value) for model in mirrorme_robot_sdk.RobotModel] == [
-    ("Unknown", 0), ("BPX", 1), ("BPXPro", 2), ("BPW", 3)]
+    ("Unknown", 0), ("BPX", 1), ("BPXPro", 2), ("BPW", 3), ("BPWAuto", 4)]
 assert [(mode.name, mode.value) for mode in mirrorme_robot_sdk.ControlMode] == [
     ("Unknown", 0), ("RemoteControl", 1), ("Navigator", 2)]
 assert mirrorme_robot_sdk.MotionGait.PoseTracking == 7
@@ -25,6 +26,7 @@ for kind in (
     robot = kind()
     assert robot.getRobotSerialNumber() is None
     assert robot.getRobotModel() is None
+    assert robot.getWifiStatus() is None
     assert robot.getJointStates() is None
     assert robot.getJointPosition() is None
     assert robot.getJointVelocity() is None
@@ -37,8 +39,16 @@ for kind in (
     assert robot.getChargerIn1() is None
     assert robot.getChargerIn2() is None
 
-for name in ("JointState", "JointStates", "JointTemperature", "JointTemperatures"):
+for name in ("WifiStatus", "JointState", "JointStates", "JointTemperature", "JointTemperatures"):
     assert hasattr(mirrorme_robot_sdk, name)
+
+wifi_fields = get_type_hints(mirrorme_robot_sdk.WifiStatus)
+assert wifi_fields["signal_quality"] == Optional[int]
+assert wifi_fields["rssi_dbm"] == Optional[int]
+assert wifi_fields["monotonic_timestamp_ms"] == int
+assert "timestamp_ms" not in wifi_fields
+assert wifi_fields["age_ms"] == int
+assert wifi_fields["unix_timestamp_ms"] == Optional[int]
 
 motion = mirrorme_robot_sdk.MotionLevelControl()
 assert not hasattr(motion, "setUpright")

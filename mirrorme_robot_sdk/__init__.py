@@ -77,6 +77,7 @@ class RobotModel(IntEnum):
     BPX = _native.ROBOT_MODEL_BPX
     BPXPro = _native.ROBOT_MODEL_BPX_PRO
     BPW = _native.ROBOT_MODEL_BPW
+    BPWAuto = _native.ROBOT_MODEL_BPW_AUTO
 
 
 class MotionState(IntEnum):
@@ -100,6 +101,17 @@ class MotionGait(IntEnum):
     Running = _native.MOTION_GAIT_RUNNING
     Tumbler = _native.MOTION_GAIT_TUMBLER
     Jump = _native.MOTION_GAIT_JUMP
+
+
+class WifiStatus(TypedDict):
+    connected: Optional[bool]
+    ssid: Optional[str]
+    ipv4_address: Optional[str]
+    signal_quality: Optional[int]
+    rssi_dbm: Optional[int]
+    monotonic_timestamp_ms: int
+    age_ms: int
+    unix_timestamp_ms: Optional[int]
 
 
 class JointState(TypedDict):
@@ -151,6 +163,7 @@ __all__ = [
     "MotionState",
     "RequestRobotState",
     "RobotModel",
+    "WifiStatus",
     "JointState",
     "JointStates",
     "JointTemperature",

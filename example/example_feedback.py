@@ -1,9 +1,25 @@
 """Formatting shared by the robot state and control examples."""
+import json
+from datetime import datetime, timezone
+
 import mirrorme_robot_sdk
 
 
-def is_bpw(robot):
-    return robot.getRobotModel() == mirrorme_robot_sdk.RobotModel.BPW
+def is_bpw_model(model):
+    return model in (mirrorme_robot_sdk.RobotModel.BPW, mirrorme_robot_sdk.RobotModel.BPWAuto)
+
+
+def is_known_model(model):
+    return model in (mirrorme_robot_sdk.RobotModel.BPX, mirrorme_robot_sdk.RobotModel.BPXPro) or is_bpw_model(model)
+
+
+def model_name(model):
+    return {
+        mirrorme_robot_sdk.RobotModel.BPX: "BPX",
+        mirrorme_robot_sdk.RobotModel.BPXPro: "BPX-Pro",
+        mirrorme_robot_sdk.RobotModel.BPW: "BPW",
+        mirrorme_robot_sdk.RobotModel.BPWAuto: "BPW-Auto",
+    }.get(model, "Unknown")
 
 
 def print_identity_availability(robot, show_identity=False):
@@ -13,15 +29,12 @@ def print_identity_availability(robot, show_identity=False):
         sn_text = "<unavailable>" if sn is None else sn or "<empty>"
         model_text = "<unavailable>"
         if model is not None:
-            try:
-                model_text = f"{mirrorme_robot_sdk.RobotModel(model).name} ({model})"
-            except ValueError:
-                model_text = str(model)
+            model_text = f"{model_name(model)} ({model})"
         print(f"robot identity: serial_number={sn_text} model={model_text}", flush=True)
     elif sn is None or model is None:
         print("robot identity: <unavailable>", flush=True)
-    if model == mirrorme_robot_sdk.RobotModel.BPW:
-        print("BPW: basic state and motion (walk) supported; "
+    if is_bpw_model(model):
+        print(f"{model_name(model)}: basic state and motion (walk) supported; "
               "fixed 12-joint state/temperature, leg odometry and 12-axis high-rate feedback unsupported; dynamic joint state/temperature feedback is negotiated automatically.", flush=True)
 
 
@@ -30,6 +43,37 @@ def format_control_mode(robot):
     if mode is None:
         return "<unavailable>"
     return f"{mirrorme_robot_sdk.ControlMode(mode).name} ({mode})"
+
+
+def format_wifi_sample_time(unix_ms):
+    if unix_ms is None:
+        return "<unavailable>"
+    seconds, milliseconds = divmod(unix_ms, 1000)
+    try:
+        local = datetime.fromtimestamp(seconds, timezone.utc).astimezone()
+    except (OverflowError, OSError, ValueError):
+        return "<unavailable>"
+    return f'"{local:%Y-%m-%d %H:%M:%S}.{milliseconds:03d} {local:%z}"'
+
+
+def format_wifi_status(robot):
+    wifi = robot.getWifiStatus()
+    if wifi is None:
+        return "wifi=<unavailable>"
+    connected = format_optional(wifi["connected"]).lower()
+    quality = wifi["signal_quality"]
+    signal = f"{quality}%" if quality is not None else "<unavailable>"
+    rssi = wifi["rssi_dbm"]
+    strength = f"{rssi} dBm" if rssi is not None else "<unavailable>"
+    name = wifi["ssid"]
+    if name is not None:
+        name = "".join("?" if ord(ch) < 32 or ord(ch) == 127 else ch for ch in name)
+        name = json.dumps(name, ensure_ascii=False)
+    return (f"wifi_connected={connected} signal_quality={signal} rssi={strength} "
+            f"monotonic_timestamp_ms={wifi['monotonic_timestamp_ms']} age_ms={wifi['age_ms']} "
+            f"unix_timestamp_ms={format_optional(wifi['unix_timestamp_ms'])} "
+            f"sample_time_local={format_wifi_sample_time(wifi['unix_timestamp_ms'])} "
+            f"ipv4_address={format_optional(wifi['ipv4_address'])} ssid={format_optional(name)}")
 
 
 def format_joint_count(robot):

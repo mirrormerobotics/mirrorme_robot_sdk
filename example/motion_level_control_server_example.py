@@ -10,7 +10,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mirrorme_robot_sdk
-from example_feedback import format_control_mode, format_power_state, format_joint_count, print_identity_availability
+from example_feedback import (format_control_mode, format_power_state, format_joint_count,
+                              format_wifi_status, is_bpw_model, is_known_model, model_name,
+                              print_identity_availability)
 from request_robot_state_example import print_robot_version
 
 
@@ -38,7 +40,7 @@ def parse_args():
     parser = argparse.ArgumentParser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status,\n"
+            "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, wifi,\n"
             "          velocity X Y YAW (requires Navigator), velocity-control on|off,\n"
             "          gait walk|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip,\n"
             "          jump up|front|back|left|right, quit"
@@ -80,11 +82,10 @@ def status_line(motion):
     velocity = motion.getMaxVelocity()
     sn = motion.getRobotSerialNumber()
     model = motion.getRobotModel()
-    model_name = {0: "Unknown", 1: "BPX", 2: "BPX-Pro", 3: "BPW"}.get(model, "Unknown")
     return (
         f"OK connected={int(motion.isConnected())} "
         f"SN={sn if sn is not None else '<unavailable>'} "
-        f"model={model_name if model is not None else '<unavailable>'} "
+        f"model={model_name(model) if model is not None else '<unavailable>'} "
         f"control_mode={format_control_mode(motion)} "
         f"motion_state={str(state) + '(' + motion_state_name(state) + ')' if state is not None else '<unavailable>'} "
         f"last_motion_state={str(last_state) + '(' + motion_state_name(last_state) + ')' if last_state is not None else '<unavailable>'} "
@@ -117,10 +118,7 @@ class StandSpinAction:
             return "stand-spin already in progress"
         if not self.motion.isConnected():
             return "stand-spin requires an active robot connection"
-        if self.motion.getRobotModel() not in (
-                mirrorme_robot_sdk.RobotModel.BPX,
-                mirrorme_robot_sdk.RobotModel.BPXPro,
-                mirrorme_robot_sdk.RobotModel.BPW):
+        if not is_known_model(self.motion.getRobotModel()):
             return "stand-spin requires an identified robot model"
         if (self.motion.getMotionStateTimestamp() is None or
                 self.motion.getCurrentMotionState() is None or
@@ -260,7 +258,7 @@ def execute_command(motion, sdk_lock, stand_spin, line):
     command = words[0]
     if command == "help":
         return (
-            "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, "
+            "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, wifi, "
             "velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown",
             False,
         )
@@ -268,7 +266,7 @@ def execute_command(motion, sdk_lock, stand_spin, line):
     if command in ("stop", "quit", "shutdown"):
         stand_spin.cancel()
     with sdk_lock:
-        if stand_spin.active.is_set() and command not in ("stop", "status", "quit", "shutdown"):
+        if stand_spin.active.is_set() and command not in ("stop", "status", "wifi", "quit", "shutdown"):
             return "ERR stand-spin in progress; use stop to cancel", False
         return execute_motion_command(motion, words, stand_spin)
 
@@ -286,10 +284,11 @@ def velocity_source_error(mode, result):
 
 def execute_motion_command(motion, words, stand_spin):
     command = words[0]
-    if motion.getRobotModel() == mirrorme_robot_sdk.RobotModel.BPW and (
+    model = motion.getRobotModel()
+    if is_bpw_model(model) and (
             command in ("zero", "tumbler", "charging-sit", "jump") or
             (command == "gait" and len(words) == 2 and words[1] != "walk")):
-        return "ERR unsupported on BPW: " + " ".join(words), False
+        return f"ERR unsupported on {model_name(model)}: " + " ".join(words), False
     if command == "zero":
         motion.setZeroPositionsFlag()
         return "OK zero-position flag sent", False
@@ -328,6 +327,10 @@ def execute_motion_command(motion, words, stand_spin):
         if source_result != mirrorme_robot_sdk.ControlModeSwitchResult.Success:
             return velocity_source_error(mode, source_result), False
         return "OK velocity stopped", False
+    if command == "wifi":
+        if len(words) != 1:
+            return "ERR usage: wifi", False
+        return "OK " + format_wifi_status(motion), False
     if command == "status":
         return status_line(motion), False
     if command == "velocity":

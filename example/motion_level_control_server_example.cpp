@@ -114,7 +114,7 @@ void printUsage(const char* program) {
         << "  --listen-port PORT         Client listen port (default: " << kDefaultListenPort << ")\n"
         << "  -h, --help                 Show this help\n"
         << "\n"
-        << "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status,\n"
+        << "Commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, wifi,\n"
         << "          velocity X Y YAW (requires Navigator), velocity-control on|off,\n"
         << "          gait walk|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip,\n"
         << "          jump up|front|back|left|right, quit\n";
@@ -345,15 +345,7 @@ const char* motionGaitName(uint8_t gait) {
 std::string statusLineUnlocked(mirrorme_robot_sdk::MotionLevelControl& motion) {
     const auto sn = motion.getRobotSerialNumberValue();
     const auto model = motion.getRobotModelValue();
-    const char* model_name = "<unavailable>";
-    if (model) {
-        switch (*model) {
-            case mirrorme_robot_sdk::RobotModel::BPX: model_name = "BPX"; break;
-            case mirrorme_robot_sdk::RobotModel::BPXPro: model_name = "BPX-Pro"; break;
-            case mirrorme_robot_sdk::RobotModel::BPW: model_name = "BPW"; break;
-            default: model_name = "Unknown"; break;
-        }
-    }
+    const char* model_name = model ? mirrorme_robot_sdk::example::modelName(*model) : "<unavailable>";
     std::ostringstream output;
     output << "OK connected=" << motion.isConnected()
            << " SN=" << (sn ? *sn : "<unavailable>") << " model=" << model_name
@@ -419,9 +411,7 @@ public:
             return false;
         }
         const auto model = motion_.getRobotModelValue();
-        if (!model || (*model != mirrorme_robot_sdk::RobotModel::BPX &&
-                       *model != mirrorme_robot_sdk::RobotModel::BPXPro &&
-                       *model != mirrorme_robot_sdk::RobotModel::BPW)) {
+        if (!model || !mirrorme_robot_sdk::example::isKnownModel(*model)) {
             *error = "stand-spin requires an identified robot model";
             return false;
         }
@@ -655,7 +645,7 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
 
     const std::string& command = words[0];
     if (command == "help") {
-        *response = "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown";
+        *response = "OK commands: zero, stand, stand-spin, tumbler, sit, charging-sit, carry on|off, damping, stop, status, wifi, velocity X Y YAW (requires Navigator), velocity-control on|off, gait walk|trotrun|run|bipedal|inv_bipedal|pronk|pace|bound|left_flip|right_flip, jump up|front|back|left|right, help, quit|shutdown";
         return false;
     }
 
@@ -664,17 +654,17 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
     }
 
     std::lock_guard<std::mutex> lock(sdk_mutex);
-    if (stand_spin.isActive() && command != "stop" && command != "status" &&
+    if (stand_spin.isActive() && command != "stop" && command != "status" && command != "wifi" &&
         command != "quit" && command != "shutdown") {
         *response = "ERR stand-spin in progress; use stop to cancel";
         return false;
     }
     const auto model = motion.getRobotModelValue();
-    if (model && *model == mirrorme_robot_sdk::RobotModel::BPW &&
+    if (model && mirrorme_robot_sdk::example::isBpw(*model) &&
         (command == "zero" || command == "tumbler" || command == "charging-sit" ||
          command == "jump" || (command == "gait" && words.size() == 2 &&
                                words[1] != "walk"))) {
-        *response = "ERR unsupported on BPW: " + line;
+        *response = std::string("ERR unsupported on ") + mirrorme_robot_sdk::example::modelName(*model) + ": " + line;
         return false;
     }
     if (command == "zero") {
@@ -735,6 +725,12 @@ bool executeCommand(mirrorme_robot_sdk::MotionLevelControl& motion,
         } else {
             *response = "OK velocity stopped";
         }
+        return false;
+    }
+    if (command == "wifi") {
+        *response = words.size() == 1
+            ? "OK " + mirrorme_robot_sdk::example::formatWifiStatus(motion)
+            : "ERR usage: wifi";
         return false;
     }
     if (command == "status") {

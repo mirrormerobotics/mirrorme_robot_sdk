@@ -4,9 +4,9 @@
 
 MirrorMe Robot SDK provides C++ and Python interfaces for robot state queries, motion-level control, and joint-level control.
 
-SDK version: `2.3.0`
+SDK version: `2.4.0`
 
-Documentation updated: `2026-12-16`
+Documentation updated: `2026-12-25`
 
 The current BPX implementation offers three usage modes:
 
@@ -14,7 +14,7 @@ The current BPX implementation offers three usage modes:
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | State Query Layer    | Subscribes to and reads robot state only; does not send control commands. Suitable for telemetry and state monitoring.           |
 | Motion Control Layer | Sends high-level motion commands such as stand, sit, damping, and velocity control, while also reading robot state.              |
-| Joint Control Layer  | Sends full joint targets and feedforward torques for 12-axis BPX/BPX-Pro and 16-axis BPW. |
+| Joint Control Layer  | Sends full joint targets and feedforward torques for 12-axis BPX/BPX-Pro and 16-axis BPW/BPW-Auto. |
 
 The SDK interfaces and state fields are still in an early implementation stage. More APIs and readable robot state fields will be added over time.
 
@@ -30,6 +30,11 @@ that every model supports every API.
 | BPX (C2) | Model and serial-number queries | Existing motion APIs and 12-joint APIs; individual actions remain model-specific. |
 | BPX-Pro (C2) | Model and serial-number queries | Existing supported motion APIs and 12-joint APIs; bipedal upright/inverted stances are unavailable. |
 | BPW (A2) | Model and serial-number queries | Basic state, dynamic N-axis joint/temperature feedback, and motion control: stand, sit, carry mode, damping, velocity, and walking (`Walk=0`), plus 16-axis joint control. |
+| BPW-Auto (A2) | Model and serial-number queries | Same state feedback, motion commands, and 16-axis joint control as BPW. |
+
+All BPW control instructions, limits, and firmware requirements below also apply to BPW-Auto.
+When updating an application that checks for `RobotModel::BPW` in C++ or `RobotModel.BPW` in Python,
+include `BPWAuto` in the same check to handle both models.
 
 The network defaults, motion states, gaits, velocity limits, state rates, and
 robot time-sync behavior below describe the current BPX-family protocol and the
@@ -45,7 +50,7 @@ identity and version queries remain available, while the MotionControl handshake
 is rejected with unsupported-operation error `1`; it must not report a live control session.
 Readable feedback includes IMU, current/previous motion
 state and gait, maximum command velocity, battery, charger inputs, hard estop,
-faults, model, serial number, firmware version and control mode. A field without
+faults, model, serial number, firmware version, Wi-Fi status and control mode. A field without
 feedback remains unavailable; successful connection does not make every field valid.
 
 Walking uses `setWalk()` / `MotionGait.Walk = 0`. Wait for `MotionGait.Walk`
@@ -81,7 +86,7 @@ dynamic joint state and temperature feedback and skips leg odometry.
 
 ### Cross-model joint control
 
-Use `JointLevelControl` in C++ or Python. Once ready, `getJointCount()` returns 12 for BPX and BPX-Pro, or 16 for BPW. It returns zero while disconnected or negotiating. Joint control requires a recognized identity on each connection. Firmware without identity reporting cannot establish a joint-control session.
+Use `JointLevelControl` in C++ or Python. Once ready, `getJointCount()` returns 12 for BPX and BPX-Pro, or 16 for BPW and BPW-Auto. It returns zero while disconnected or negotiating. Joint control requires a recognized identity on each connection. Firmware without identity reporting cannot establish a joint-control session.
 
 With matching SDK and firmware versions, BPW provides 16-axis joint control by default in both App and keyboard modes. Wait for `isConnected()` and `MotionState.Developing` (C++ `MotionState::Developing`), then send the first frame with `setZeroJointCommand()`. Read feedback with `getJointStates()` and periodically call `setJointCommand(kp, position, kd, velocity, feedforward)`. All five sequences must match the active joint count. A size mismatch returns false. Success indicates local transmission. After automatic reconnection, explicitly call `recoverJointControl()`, then read measured joint positions and initialize new targets.
 
@@ -234,6 +239,7 @@ mirrorme_robot_sdk/
     motion_types.h
     joint_states.h
     joint_temperatures.h
+    wifi_status.h
     request_robot_state.h
     motion_level_control.h
     joint_level_control.h
@@ -395,7 +401,7 @@ Velocity commands use `[x, y, yaw]`, where `x` and `y` are body-frame linear vel
 | `Running`      | `x: [-1.5, 3.0]`, `y: [-1.0, 1.0]`, `yaw: [-2.0, 2.0]` |
 | `Tumbler`      | `[0.0, 0.0, 0.0]`            |
 
-BPW firmware currently publishes `Walk` limits `[2.0, 1.0, 1.5]`
+BPW and BPW-Auto firmware currently publish `Walk` limits `[2.0, 1.0, 1.5]`
 (m/s, m/s, rad/s). Read `getMaxVelocity()` for the active policy
 limits; the preceding table describes BPX-family policies.
 
@@ -465,13 +471,13 @@ if (!robot_state.connect()) {
 
 `connect()` starts a desired connection. If the robot is temporarily unavailable, the SDK reconnects in the background with bounded backoff from 100 ms to 2 s; use `isConnected()` for the live TCP state. The connection is reported live only after the first complete robot response. A bounded response deadline also discards a half-open socket and starts reconnection when Wi-Fi loss, power loss, or a hard robot reboot produces no TCP FIN/RST. Explicit `disconnect()`, object destruction, or process exit stops all retries. Every confirmed connection and background reconnection automatically sends one time-sync request on the active TCP session. Reconnection never restores a pre-disconnect non-zero motion or joint target.
 
-Each new motion-control TCP session first sends a complete zero command. The application must explicitly call a new motion-control API after that baseline before a non-zero target can resume. BPX/BPX-Pro check every field before sending a full or partial joint command. Values must be finite, with Kp in [0, 500], Kd in [0, 50], position within ±4 rad, velocity within ±20 rad/s and feedforward torque within the limit for that axis. An invalid update returns false and the next partial update uses the last successfully sent frame. After an automatic reconnect, joint clients block commands. Stop the command loop, wait for `isConnected()`, then explicitly call `recoverJointControl(timeout_ms)` when ready (default 6000 ms). It waits for fresh feedback. On all three models a joint command timeout revokes control even if TCP stays connected. Stop the command loop and call `recoverJointControl()`. It requests a new subscription in Idle when needed. The controller requires a zero frame before accepting further targets. Success confirms Developing and local transmission of a zero frame. On failure commands remain blocked. The caller may retry after interlocks clear.
+Each new motion-control TCP session first sends a complete zero command. The application must explicitly call a new motion-control API after that baseline before a non-zero target can resume. BPX/BPX-Pro check every field before sending a full or partial joint command. Values must be finite, with Kp in [0, 500], Kd in [0, 50], position within ±4 rad, velocity within ±20 rad/s and feedforward torque within the limit for that axis. An invalid update returns false and the next partial update uses the last successfully sent frame. After an automatic reconnect, joint clients block commands. Stop the command loop, wait for `isConnected()`, then explicitly call `recoverJointControl(timeout_ms)` when ready (default 6000 ms). It waits for fresh feedback. On all supported models, a joint command timeout revokes control even if TCP stays connected. Stop the command loop and call `recoverJointControl()`. It requests a new subscription in Idle when needed. The controller requires a zero frame before accepting further targets. Success confirms Developing and local transmission of a zero frame. On failure commands remain blocked. The caller may retry after interlocks clear.
 
-With matching firmware, the IN2 charging interlock blocks joint control on BPX, BPX-Pro and BPW even if TCP reconnects. A joint subscription established during charging must be renewed. After unplugging and waiting for Idle, call `recoverJointControl()` to restore joint control, then read joint positions and generate new targets. If charging blocked a stand request, send a fresh `setStandUp()` after unplugging.
+With matching firmware, the IN2 charging interlock blocks joint control on BPX, BPX-Pro, BPW, and BPW-Auto even if TCP reconnects. A joint subscription established during charging must be renewed. After unplugging and waiting for Idle, call `recoverJointControl()` to restore joint control, then read joint positions and generate new targets. If charging blocked a stand request, send a fresh `setStandUp()` after unplugging.
 
 All three clients report the first state feedback UDP packet, an interruption and resumed feedback on standard error. During an active TCP subscription, one warning is emitted after the longer of one second or three negotiated upload periods without a valid packet. The messages include the local port and elapsed time. Joint clients also log why the joint client requests a new subscription and the outcome of each explicit recovery, including the session, axis count, last observed motion state and elapsed time.
 
-Each ordinary state group keeps its native cap, so its effective rate is `min(requested rate, native cap)`: joints 1000 Hz, IMU 200 Hz, leg odometry 50 Hz, motion state 10 Hz, and battery/temperature 1 Hz. The joint-control `HighRate` channel is independent of this setting. Command-line examples accept the same setting through `--state-rate 50`.
+Each ordinary state group keeps its native cap, so its effective rate is `min(requested rate, native cap)`: joints 1000 Hz, IMU 200 Hz, leg odometry 50 Hz, motion state 10 Hz, and battery, temperature and Wi-Fi status 1 Hz. The joint-control `HighRate` channel is independent of this setting. Command-line examples accept the same setting through `--state-rate 50`.
 
 ### Automatic robot time synchronization after connection
 
@@ -515,6 +521,7 @@ Main state APIs:
 | `getMaxVelocity(float[3])`            | Current maximum velocity limits.  |
 | `getBatteryLevel(uint8_t*)`           | Battery level as a percentage.    |
 | `getBatteryCurrent(float*)`           | Battery current.                  |
+| `getWifiStatus(WifiStatus*)` / `getWifiStatusValue()` | Read the latest Wi-Fi snapshot for the robot’s `wlan0`. |
 | `getJointTemperatures(JointTemperatures*)` | Dynamic per-ID temperature snapshot with optional sensors and age. |
 | `getMotorTemperature(std::vector<float>&)` | Complete dynamic motor-temperature list. |
 | `getDriverTemperature(std::vector<float>&)` | Complete dynamic driver-temperature list. |
@@ -536,6 +543,60 @@ The SDK also provides optional helper APIs that return arrays, structs, or scala
 which return `MotionState` or `MotionGait` directly.
 
 Example: [C++](example/request_robot_state_example.cpp) / [Python](example/request_robot_state_example.py).
+
+### Read the robot’s Wi-Fi status
+
+With matching firmware, BPX, BPX-Pro, BPW and BPW-Auto update `wlan0` status automatically at 1 Hz after `connect()`.
+`RequestRobotState`, `MotionLevelControl` and `JointLevelControl` all read the local snapshot immediately.
+The reading is for the robot’s Wi-Fi station interface even when the SDK connects over Ethernet or the robot’s hotspot.
+
+```cpp
+if (const auto wifi = robot_state.getWifiStatusValue()) {
+    if (wifi->ipv4_address) std::cout << *wifi->ipv4_address << std::endl;
+    if (wifi->rssi_dbm) std::cout << *wifi->rssi_dbm << " dBm" << std::endl;
+    std::cout << "monotonic_timestamp_ms=" << wifi->monotonic_timestamp_ms << std::endl;
+    if (wifi->unix_timestamp_ms) std::cout << "unix_timestamp_ms=" << *wifi->unix_timestamp_ms << std::endl;
+}
+```
+
+```python
+wifi = robot_state.getWifiStatus()
+if wifi is not None:
+    if wifi["ipv4_address"] is not None:
+        print(wifi["ipv4_address"])
+    if wifi["rssi_dbm"] is not None:
+        print(wifi["rssi_dbm"], "dBm")
+    print("monotonic_timestamp_ms=", wifi["monotonic_timestamp_ms"], sep="")
+    if wifi["unix_timestamp_ms"] is not None:
+        print("unix_timestamp_ms=", wifi["unix_timestamp_ms"], sep="")
+```
+
+The C++ `WifiStatus` struct and Python `WifiStatus` dictionary share the same fields. All fields except `monotonic_timestamp_ms` and `age_ms` can be missing independently. Missing values are `std::nullopt` in C++ and `None` in Python.
+
+| Field | Meaning |
+| --- | --- |
+| `connected` | Wi-Fi connection state. `false` means disconnected. A missing value means unknown. |
+| `ssid` | Name of the currently connected network. |
+| `ipv4_address` | First IPv4 address on the interface. The OS can retain it after disconnection, so use `connected` to check the link. |
+| `signal_quality` | Signal quality percentage from 0 to 100, including a valid 0. |
+| `rssi_dbm` | Signed RSSI in dBm reported by the wireless driver for the current connection, independent of the signal quality percentage. |
+| `monotonic_timestamp_ms` | Sample time in milliseconds on the robot’s monotonic clock. |
+| `age_ms` | Milliseconds since the SDK received the snapshot, measured on the SDK’s local monotonic clock. |
+| `unix_timestamp_ms` | Robot system time at sampling, in milliseconds since 1970-01-01 00:00:00 UTC. Zero is valid. |
+
+The C++ and Python `request_robot_state_example` programs display `sample_time_local` next to `unix_timestamp_ms`. This is the robot sample time in the computer’s local time zone, with milliseconds and the UTC offset. A missing or unrepresentable timestamp displays as `<unavailable>`.
+
+Use `unix_timestamp_ms` to correlate logs. It is empty if older firmware omits it, the clock read fails or the system time predates the Unix epoch. Clock corrections can make this value go backwards. Use `monotonic_timestamp_ms` to measure intervals within the same robot boot and `age_ms` to check freshness.
+
+If Wi-Fi is disconnected, the driver provides no RSSI, a read fails or the firmware supports only the first four fields, `rssi_dbm` is empty. The other fields remain available independently.
+
+C++ returns `false` or `std::nullopt` and Python returns `None` on firmware without Wi-Fi status support, before the first snapshot, while the SDK is disconnected, or when the snapshot is at least 3 seconds old.
+Wait for a new snapshot after reconnecting or changing the target IP. `getWifiStatus(WifiStatus*)` leaves the output unchanged on failure.
+
+After upgrading, rebuild and relink C++ applications with matching SDK headers and native libraries so that the `WifiStatus` layout agrees across the application and library.
+
+All SDK subscribers can read the SSID and IPv4 address. Use a trusted network because the SDK does not authenticate clients.
+Each frame from `request_robot_state_example` shows the same Wi-Fi fields as `motion_level_control_client_example wifi`. Both include the SSID and IPv4 address. Redact these details before sharing logs.
 
 ### Request-state example coverage
 
@@ -577,7 +638,7 @@ belong to separate checks.
 | API | Description |
 | --- | --- |
 | `getRobotSerialNumber(std::string*)` | Reads the original whole-robot SN; returns `true` on success. |
-| `getRobotModel(RobotModel*)` | Reads the model identified by the robot hardware. |
+| `getRobotModel(RobotModel*)` | Reads the model identified by the SDK. |
 | `getRobotSerialNumberValue()` | Returns `std::optional<std::string>`. |
 | `getRobotModelValue()` | Returns `std::optional<RobotModel>`. |
 | `getControlMode(ControlMode*)` | Reads the current control mode; returns `true` on success. |
@@ -591,8 +652,11 @@ belong to separate checks.
 | `BPX` | `1` |
 | `BPXPro` | `2` |
 | `BPW` | `3` |
+| `BPWAuto` | `4` |
 
-The SN identifies the whole robot.
+For a BPW robot, the SDK returns `RobotModel::BPWAuto` when the whole-robot SN starts with
+`A210`. For any other BPW serial number or an empty SN, it returns `RobotModel::BPW`.
+Older SDKs that support BPW report both models as `BPW`.
 
 ```cpp
 // Call from the state-reading loop after connect().
@@ -609,7 +673,7 @@ An empty SN means the serial number is unavailable; `Unknown` means the model is
 Identity is printed once when successfully retrieved during connection setup or automatic reconnection:
 
 ```text
-robot identity: SN=BPX-example-SN, model=BPX-Pro
+robot identity: SN=A210JS261223S00001, model=BPW-Auto
 ```
 
 The current control mode updates with state feedback and is available through `getControlMode()`
@@ -668,7 +732,7 @@ Control APIs:
 | `setStandUp()`                             | Requests stand mode.                                                                   |
 | `setSitDown()`                             | Requests sit mode.                                                                     |
 | `setChargingSitDown()` | Requests charging sit-down; returns whether the command was sent. |
-| `setCarryMode(bool enabled)` | Enables or disables carry mode (joint locking) on BPX, BPX-Pro, and BPW; returns whether the command was sent. |
+| `setCarryMode(bool enabled)` | Enables or disables carry mode (joint locking) on BPX, BPX-Pro, BPW, and BPW-Auto. Returns whether the command was sent. |
 | `setDamping()`                             | Requests joint damping mode.                                                           |
 
 The unimplemented Python placeholder `setUpright()` has been removed. Use
@@ -684,7 +748,7 @@ reports `ChargingSitDown`. These are existing motion-state feedback fields (up t
 10 Hz). Previous state is not a completion flag: a damping request or safety protection
 can also interrupt the action. Charger insertion is reported separately by `getChargerIn1/2()`, and the hard estop switch state by `getHardEstop()`.
 
-Call `setCarryMode(bool enabled)` on BPX, BPX-Pro, or BPW (requires matching firmware) to enable or disable carry mode (joint locking). On unsupported/older robot firmware, `setCarryMode()` returns `false` with a stderr diagnostic without sending a command or disrupting the active control session. On supporting firmware, `setCarryMode(true)` sends target state `8` (`MotionState::JointLocking`), Walk gait, and zero velocity; from `MotionState::LyingDown` the robot enters carry mode directly, and from motion/standing states it stops, returns to a sit-capable gait, lies down, and locks. `setCarryMode(false)` sends target state `0` (`MotionState::LyingDown`) with zero velocity to release carry mode (or cancel a pending lock during sit-down) back to lying down. `true` means sent, not entered or released; observe `MotionState::JointLocking` (`8`) via `getCurrentMotionState()` / `getLastMotionState()`. Disconnecting or reconnecting keeps an active carry-mode lock until explicitly disabled with `setCarryMode(false)`, released by App/keyboard, or interrupted by damping/safety/charging interlocks.
+Call `setCarryMode(bool enabled)` on BPX, BPX-Pro, BPW, or BPW-Auto (requires matching firmware) to enable or disable carry mode (joint locking). On unsupported/older robot firmware, `setCarryMode()` returns `false` with a stderr diagnostic without sending a command or disrupting the active control session. On supporting firmware, `setCarryMode(true)` sends target state `8` (`MotionState::JointLocking`), Walk gait, and zero velocity; from `MotionState::LyingDown` the robot enters carry mode directly, and from motion/standing states it stops, returns to a sit-capable gait, lies down, and locks. `setCarryMode(false)` sends target state `0` (`MotionState::LyingDown`) with zero velocity to release carry mode (or cancel a pending lock during sit-down) back to lying down. `true` means sent, not entered or released; observe `MotionState::JointLocking` (`8`) via `getCurrentMotionState()` / `getLastMotionState()`. Disconnecting or reconnecting keeps an active carry-mode lock until explicitly disabled with `setCarryMode(false)`, released by App/keyboard, or interrupted by damping/safety/charging interlocks.
 
 Call `setTumbler()` on BPX/BPX-Pro while the robot is in `MotionState::LyingDown`
 to request self-righting recovery. Each call sends one recovery request with six
@@ -767,7 +831,7 @@ After the robot has sat down, the examples return control to `RemoteControl`.
 [C++](example/motion_level_control_example.cpp) and
 [Python](example/motion_level_control_example.py) use the same sequence:
 
-1. Wait up to 10 seconds for a completed connection, an identified BPX/BPX-Pro/BPW,
+1. Wait up to 10 seconds for a completed connection, an identified BPX/BPX-Pro/BPW/BPW-Auto,
    and motion-state/gait feedback. An unknown or unavailable model does not start motion.
 2. Request zero-position preparation on BPX/BPX-Pro, skip it on BPW, then prepare for 1 second.
 3. Request stand-up and wait up to 10 seconds for a new motion-feedback timestamp
@@ -832,7 +896,7 @@ Header: `include/joint_level_control.h`
 
 Class: `mirrorme_robot_sdk::JointLevelControl`
 
-On BPX, BPX-Pro and BPW, the updated controller defaults to 1000 ms for the first valid joint command and 200 ms between subsequent valid commands. A command timeout clears the target and switches to `JointDamping`.
+On BPX, BPX-Pro, BPW, and BPW-Auto, the updated controller defaults to 1000 ms for the first valid joint command and 200 ms between subsequent valid commands. A command timeout clears the target and switches to `JointDamping`.
 
 This layer sends joint control commands directly. It also inherits all state query APIs from `RequestRobotState`, so applications can send joint targets and read robot state in the same loop.
 
@@ -864,7 +928,7 @@ if (!joint.connect()) {
 }
 ```
 
-Use `getJointCount()` to size a full frame and `getJointStates()` to read feedback on all three models. The five partial setters below apply to BPX/BPX-Pro after a full frame has been sent.
+Use `getJointCount()` to size a full frame and `getJointStates()` to read feedback on all supported models. The five partial setters below apply to BPX/BPX-Pro after a full frame has been sent.
 
 | API                                      | Description                                |
 | ---------------------------------------- | ------------------------------------------ |
@@ -971,7 +1035,8 @@ if sn is not None and model is not None:
     print(sn, mirrorme_robot_sdk.RobotModel(model).name)
 ```
 
-Model values are `RobotModel.Unknown = 0`, `BPX = 1`, `BPXPro = 2`, and `BPW = 3`.
+Model values are `RobotModel.Unknown = 0`, `BPX = 1`, `BPXPro = 2`, `BPW = 3`, and `RobotModel.BPWAuto = 4`.
+For BPW robots, a serial number starting with `A210` identifies BPW-Auto.
 Use `model is not None` to check availability, since `Unknown` has value `0`.
 
 All three classes also provide `getControlMode()`, returning a control-mode integer or `None`
@@ -1205,9 +1270,8 @@ if motion.getCurrentGait() == mirrorme_robot_sdk.MotionGait.Tumbler:
     print("self-righting in progress")
 ```
 
-Python 2.2.2 adds `MotionLevelControl.setCarryMode(enabled: bool) -> bool` and
-`MotionState.JointLocking = 8` for enabling or disabling carry mode on BPX,
-BPX-Pro, and BPW (requires matching firmware):
+With matching firmware, use `MotionLevelControl.setCarryMode(enabled: bool) -> bool` to enable or disable
+carry mode on BPX, BPX-Pro, BPW, and BPW-Auto. Check for `MotionState.JointLocking = 8` to confirm locking.
 
 ```python
 # Enable carry mode (joint locking).
@@ -1249,13 +1313,17 @@ The SDK communicates with the BPX over the network. Choose the correct robot IP 
 # C++ (from the repository root)
 ./build/motion_level_control_server_example --robot-ip 192.168.1.143
 ./build/motion_level_control_client_example status
+./build/motion_level_control_client_example wifi
 
 # Python (install the Python SDK first; use instead of the C++ server above)
 python3 example/motion_level_control_server_example.py --robot-ip 192.168.1.143
 python3 example/motion_level_control_client_example.py status
+python3 example/motion_level_control_client_example.py wifi
 ```
 
 The server listens on `127.0.0.1:50051` by default. For separate machines, set the server's `--listen-ip` and the client's `--server-ip`; use `--listen-port` and `--server-port` to change the port. This example has no authentication and is intended for trusted networks. The server handles client connections sequentially; running a client without a command starts interactive mode.
+
+Use `wifi` to request the robot’s `wlan0` connection state, SSID, IPv4 address, signal quality, RSSI (dBm) and timing. The server converts `unix_timestamp_ms` to `sample_time_local` in its own time zone, including milliseconds and the UTC offset. The response is `OK wifi=<unavailable>` when no fresh snapshot is available.
 
 `status` reports connection status, SN, model, ControlMode, current/previous motion state, gait, maximum velocity, battery level/current, and both charger inputs. Missing fields show `<unavailable>`. The server prints status every second with a local timestamp including milliseconds, keeping `battery_level`, `battery_current`, `charger_in1`, `charger_in2`, and `hard_estop` on the same line.
 
@@ -1267,12 +1335,12 @@ BPX-Pro also exposes the existing native jogging gait through
 `setTrotRun()` / `MotionGait.TrotRun = 15` in Python and the `gait trotrun`
 example command (limits `[2.5, 0.5, 2.0]`).
 
-On BPW, use `gait walk`; unsupported actions return an error.
+BPW and BPW-Auto support only `gait walk` among gait commands. Unsupported actions return an error.
 
-Commands include `zero`, `stand`, `stand-spin`, `tumbler`, `sit`, `charging-sit`, `carry on|off`, `damping`, `stop`, `velocity X Y YAW`, `velocity-control on|off`, and `gait NAME`. For BPX, `jump up|front|back|left|right` selects the five jump directions. Available actions depend on the robot model. Use the client’s `-h`/`--help` to view all commands without connecting. While connected, use `help` to list commands and gait/jump choices; `quit` (or `shutdown`) stops the server. An `OK` response means the server handled the command, not that the robot completed the action.
+Commands include `status`, `wifi`, `zero`, `stand`, `stand-spin`, `tumbler`, `sit`, `charging-sit`, `carry on|off`, `damping`, `stop`, `velocity X Y YAW`, `velocity-control on|off`, and `gait NAME`. For BPX, `jump up|front|back|left|right` selects the five jump directions. Available actions depend on the robot model. Use the client’s `-h`/`--help` to view all commands without connecting. While connected, use `help` to list commands and gait/jump choices; `quit` (or `shutdown`) stops the server. An `OK` response means the server handled the command, not that the robot completed the action.
 `velocity-control on` requests `Navigator` and returns `OK` only after the robot accepts the request, including when `Navigator` is already selected. Send a fresh `velocity` command after each successful request. `velocity` sends absolute velocity values only when the robot reports `Navigator`. Firmware without velocity-source feedback cannot use these commands. `velocity-control off` selects `RemoteControl`. `stop` sends zero velocity before selecting `RemoteControl`.
 
-`stand-spin` starts an asynchronous stand-up and in-place rotation sequence. It waits for fresh `Motion` and `Walk` feedback, commands yaw at `1.0 rad/s` for 3 seconds, then commands zero velocity and remains standing. While it is active, other motion commands are rejected; `status` remains available and `stop` cancels the sequence. The server starts the action only after the robot confirms `Navigator`, and restores `RemoteControl` afterwards. Stand-up and Walk confirmation each time out after 10 seconds; connection loss or motion feedback stalled for 1 second stops the sequence and is logged by the server.
+`stand-spin` starts an asynchronous stand-up and in-place rotation sequence. It waits for fresh `Motion` and `Walk` feedback, commands yaw at `1.0 rad/s` for 3 seconds, then commands zero velocity and remains standing. While it is active, other motion commands are rejected; `status` and `wifi` remain available and `stop` cancels the sequence. The server starts the action only after the robot confirms `Navigator`, and restores `RemoteControl` afterwards. Stand-up and Walk confirmation each time out after 10 seconds; connection loss or motion feedback stalled for 1 second stops the sequence and is logged by the server.
 
 ```bash
 ./build/motion_level_control_client_example stand-spin
@@ -1294,7 +1362,7 @@ python3 example/motion_level_control_client_example.py status
 robot is lying down; `status` reports `gait=11(Tumbler)` during recovery.
 
 `carry on` and `carry off` call `setCarryMode(true)` and `setCarryMode(false)` in both
-server implementations (BPX, BPX-Pro, and BPW; requires matching firmware). Query `status`
+server implementations on BPX, BPX-Pro, BPW, and BPW-Auto with matching firmware. Query `status`
 to observe `motion_state=8(JointLocking)` while locked, or `last_motion_state=8(JointLocking)`
 after releasing back to `LyingDown`.
 

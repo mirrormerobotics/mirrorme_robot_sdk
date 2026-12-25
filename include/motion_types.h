@@ -29,6 +29,7 @@ enum class RobotModel : uint8_t {
     BPX = 1,
     BPXPro = 2,
     BPW = 3,
+    BPWAuto = 4,  // BPW-Auto shares the BPW control set and 16-joint layout.
 };
 
 enum class MotionState : uint8_t {

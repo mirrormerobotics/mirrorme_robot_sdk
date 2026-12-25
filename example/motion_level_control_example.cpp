@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
                 }
                 RobotModel observed = RobotModel::Unknown;
                 const bool known_model = motion.getRobotModel(&observed) &&
-                    (observed == RobotModel::BPX || observed == RobotModel::BPXPro || observed == RobotModel::BPW);
+                    mirrorme_robot_sdk::example::isKnownModel(observed);
                 if (connected && known_model && feedback.complete()) {
                     if (!select_velocity_source(ControlMode::Navigator)) break;
                     model = observed;
@@ -228,8 +228,9 @@ int main(int argc, char** argv) {
                 if (!prepare_command_time && now - phase_start >= 20ms) {
                     // Allow the sender's first 50 Hz zero baseline to run before
                     // the one-shot calibration setter, which has no return value.
-                    if (model == RobotModel::BPW) {
-                        std::cout << "BPW: skip zero-position command" << std::endl;
+                    if (mirrorme_robot_sdk::example::isBpw(model)) {
+                        std::cout << mirrorme_robot_sdk::example::modelName(model)
+                                  << ": skip zero-position command" << std::endl;
                     } else {
                         motion.setZeroPositionsFlag();
                         std::cout << "send zero-position command" << std::endl;

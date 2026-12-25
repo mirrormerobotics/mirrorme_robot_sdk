@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mirrorme_robot_sdk
 from example_options import parse_options
+from example_feedback import is_bpw_model
 
 COMMAND_INTERVAL = 0.02
 SWEEP_DURATION = 3.0
@@ -67,8 +68,8 @@ def main():
         if not motion.connect():
             raise RuntimeError('connection failed')
         wait_until(motion.isConnected, 'connection timeout', POSTURE_TIMEOUT)
-        if motion.getRobotModel() == mirrorme_robot_sdk.RobotModel.BPW:
-            raise RuntimeError('pose tracking is unsupported on BPW; use the motion example with walk')
+        if is_bpw_model(motion.getRobotModel()):
+            raise RuntimeError('pose tracking is unsupported on BPW and BPW-Auto; use the motion example with walk')
         result = motion.setControlMode(mirrorme_robot_sdk.ControlMode.Navigator)
         if result != mirrorme_robot_sdk.ControlModeSwitchResult.Success:
             raise RuntimeError(f'Navigator velocity source request failed (result={int(result)})')

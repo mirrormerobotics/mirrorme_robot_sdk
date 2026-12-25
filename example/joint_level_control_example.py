@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mirrorme_robot_sdk
 from example_options import parse_options
-from example_feedback import format_power_state, format_control_mode, print_identity_availability
+from example_feedback import format_power_state, format_control_mode, is_bpw_model, print_identity_availability
 
 
 def print_version():
@@ -219,7 +219,7 @@ def main():
                 "Could not establish the joint control zero baseline. "
                 "If the charger is connected, unplug it, wait for Idle, and rerun this example."
             )
-        if joint_level_control.getRobotModel() == mirrorme_robot_sdk.RobotModel.BPW:
+        if is_bpw_model(joint_level_control.getRobotModel()):
             hold_seconds = 2.0 if options.hold_seconds is None else options.hold_seconds
             run_bpw_stand(joint_level_control, hold_seconds)
             return

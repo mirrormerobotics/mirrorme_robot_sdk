@@ -13,7 +13,7 @@ struct RobotIdentityResponse {
     uint8_t accepted = 0;
     uint16_t session_id = 0;
     uint8_t protocol_rev = 1;
-    uint8_t model = 2;  // 0=BPX, 1=BPX-Pro, 2=Unknown, 3=BPW.
+    uint8_t model = 2;  // 0=BPX, 1=BPX-Pro, 2=Unknown, 3=BPW (including BPW-Auto).
     uint8_t serial_number_length = 0;
     uint8_t reserved0 = 0;
     char serial_number[32] = {};

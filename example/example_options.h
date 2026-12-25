@@ -38,7 +38,7 @@ inline void printUsage(const char* program, bool enable_joint_options) {
         std::cout
             << "  --joint-state-port PORT    Local UDP port for high-rate joint state (default: "
             << DEFAULT_CLIENT_JOINT_STATE_UDP_PORT << ")\n"
-            << "  --hold-seconds SECONDS     Standing-pose hold time, non-negative (default: BPX/BPX-Pro 1, BPW 2)\n";
+            << "  --hold-seconds SECONDS     Standing-pose hold time, non-negative (default: BPX/BPX-Pro 1, BPW/BPW-Auto 2)\n";
     }
     std::cout
         << "  -h, --help                 Show this help\n";

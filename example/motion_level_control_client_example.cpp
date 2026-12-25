@@ -79,6 +79,7 @@ void printUsage(const char* program) {
         << "  carry on|off                 Enable or disable carry mode (joint locking)\n"
         << "  damping                      Enter damping mode\n"
         << "  stop                         Set velocity to zero and select RemoteControl\n"
+        << "  wifi                         Query Wi-Fi state, SSID, IPv4, quality (%), RSSI (dBm), timestamps and server-local sample time\n"
         << "  status                       Query connection, SN, model, control mode,\n"
         << "                               current/previous motion state, gait, max velocity,\n"
         << "                               battery, chargers, hard estop, joint count\n"

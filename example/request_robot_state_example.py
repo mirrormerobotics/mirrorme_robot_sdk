@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mirrorme_robot_sdk
 from example_options import parse_options
 from example_feedback import (format_power_state, format_control_mode, print_identity_availability,
-                              format_optional, format_tuple, print_joint_list,
+                              format_optional, format_tuple, format_wifi_status, is_bpw_model,
+                              print_joint_list,
                               print_joint_temperatures, print_joint_states, print_fault_details)
 
 
@@ -34,6 +35,7 @@ def print_robot_version(robot_state):
 
 def print_telemetry(robot_state, bpw):
     print(f"  control_mode={format_control_mode(robot_state)}")
+    print(f"  {format_wifi_status(robot_state)}")
     # Each convenience getter has its own validity result.
     print_joint_list("joint_pos", robot_state.getJointPosition())
     print_joint_list("joint_vel", robot_state.getJointVelocity())
@@ -140,7 +142,7 @@ def main():
                 model = robot_state.getRobotModel()
                 if model is not None:
                     last_model = model
-                print_telemetry(robot_state, last_model == mirrorme_robot_sdk.RobotModel.BPW)
+                print_telemetry(robot_state, is_bpw_model(last_model))
             else:
                 print("  telemetry=<unavailable: disconnected>")
             print(flush=True)

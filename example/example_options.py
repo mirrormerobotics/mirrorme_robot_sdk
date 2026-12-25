@@ -96,7 +96,7 @@ def parse_options(enable_joint_options=False):
         parser.add_argument(
             "--hold-seconds",
             type=_hold_seconds,
-            help="Target pose hold duration in seconds (default: BPX/BPX-Pro 1, BPW 2)",
+            help="Target pose hold duration in seconds (default: BPX/BPX-Pro 1, BPW/BPW-Auto 2)",
         )
     else:
         parser.set_defaults(

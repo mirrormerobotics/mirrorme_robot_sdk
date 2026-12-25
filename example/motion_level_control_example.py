@@ -8,7 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mirrorme_robot_sdk
 from example_options import parse_options
-from example_feedback import format_power_state, format_control_mode, print_identity_availability
+from example_feedback import (format_power_state, format_control_mode, is_bpw_model, is_known_model,
+                              model_name, print_identity_availability)
 
 
 class DemoPhase(Enum):
@@ -144,9 +145,7 @@ def main():
                 if now - phase_started >= 10.0:
                     raise RuntimeError("connection timeout")
                 model = motion.getRobotModel() if connected else None
-                if has_feedback and model in (mirrorme_robot_sdk.RobotModel.BPX,
-                                               mirrorme_robot_sdk.RobotModel.BPXPro,
-                                               mirrorme_robot_sdk.RobotModel.BPW):
+                if has_feedback and is_known_model(model):
                     select_velocity_source(mirrorme_robot_sdk.ControlMode.Navigator)
                     print("connection: connected", flush=True)
                     print_robot_version(motion)
@@ -158,8 +157,8 @@ def main():
             elif phase == DemoPhase.PREPARE:
                 if prepare_command_time is None and now - phase_started >= 0.02:
                     # Let the SDK send its initial zero baseline before this one-shot flag.
-                    if model == mirrorme_robot_sdk.RobotModel.BPW:
-                        print("BPW: skip zero-position command", flush=True)
+                    if is_bpw_model(model):
+                        print(f"{model_name(model)}: skip zero-position command", flush=True)
                     else:
                         motion.setZeroPositionsFlag()
                         print("send zero-position command", flush=True)

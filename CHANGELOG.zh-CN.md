@@ -9,6 +9,15 @@
 
 ## [未发布]
 
+## [2.4.0] - 2026-12-24
+
+### 新增
+
+- C++ 新增 `RobotModel::BPWAuto`，Python 新增 `RobotModel.BPWAuto`（值均为 `4`）。BPW 系列中，整机 SN 以 `A210` 开头的机型识别为 BPW-Auto，运动指令和 16 轴关节直控与 BPW 相同。支持 BPW 的旧版 SDK 仍返回 `BPW`。
+- 为 BPX、BPX-Pro、BPW 和 BPW-Auto 新增 C++ 和 Python 接口 `getWifiStatus` 及示例命令 `wifi`。配套固件以 1 Hz 更新机器人 `wlan0` 的连接状态、SSID、IPv4 地址、信号质量百分比和驱动报告的 RSSI（dBm）。无法获取 RSSI 时，`rssi_dbm` 为空。
+- Wi-Fi 快照中的 `monotonic_timestamp_ms` 表示机器人单调时钟上的采样时间，`unix_timestamp_ms` 是可选的 Unix 毫秒时间，`age_ms` 表示 SDK 收到快照后经过的毫秒数。升级后，请使用配套 SDK 头文件和原生库重新编译并链接 C++ 应用。
+- `request_robot_state_example` 和 `motion_level_control_client_example wifi` 以相同顺序显示 Wi-Fi 字段，包括 SSID、IPv4 地址和带 UTC 偏移量的本地采样时间。
+
 ## [2.3.0] - 2026-12-14
 
 ### 新增
@@ -421,7 +430,8 @@
 - 首次提供用于机器人状态查询、运动级控制和关节级控制的 C++ SDK。
 - 首次提供 Linux x86_64 和 aarch64 共享库、CMake 配置及 C++ 示例。
 
-[未发布]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.3.0...HEAD
+[未发布]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.0.0...v2.2.1
 [2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/cafa332...v2.0.0

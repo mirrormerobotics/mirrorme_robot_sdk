@@ -1,5 +1,6 @@
 #include "motion_level_control.h"
 #include "example_options.h"
+#include "example_feedback.h"
 
 #include <array>
 #include <chrono>
@@ -74,9 +75,8 @@ int main(int argc, char** argv) {
     try {
         if (!motion.connect()) throw std::runtime_error("connection failed");
         WaitUntil([&] { return motion.isConnected(); }, "connection timeout", kPostureTimeout);
-        const auto model = motion.getRobotModelValue();
-        if (model && *model == mirrorme_robot_sdk::RobotModel::BPW)
-            throw std::runtime_error("pose tracking is unsupported on BPW; use the motion example with walk");
+        if (mirrorme_robot_sdk::example::isBpw(motion))
+            throw std::runtime_error("pose tracking is unsupported on BPW and BPW-Auto; use the motion example with walk");
         const auto nav_result = motion.setControlMode(mirrorme_robot_sdk::ControlMode::Navigator);
         if (nav_result != mirrorme_robot_sdk::ControlModeSwitchResult::Success) {
             throw std::runtime_error("Navigator velocity source request failed (result=" +

@@ -6,6 +6,7 @@
 #include "motion_types.h"
 #include "joint_temperatures.h"
 #include "joint_states.h"
+#include "wifi_status.h"
 
 #include <array>
 #include <cstddef>
@@ -62,6 +63,7 @@ public:
     // False if the query fails or the robot does not support it.
     // A received empty SN means the robot could not read its whole-robot SN.
     bool getRobotSerialNumber(std::string* serial_number) const;
+    // A BPW with a whole-robot SN starting with A210 reports RobotModel::BPWAuto.
     bool getRobotModel(RobotModel* model) const;
     std::optional<std::string> getRobotSerialNumberValue() const;
     std::optional<RobotModel> getRobotModelValue() const;
@@ -123,6 +125,12 @@ public:
     bool getLastMotionState(MotionState* last_state) const;
     bool getLastGait(MotionGait* last_gait) const;
     bool getMaxVelocity(float max_vel[3]) const;
+
+    // Latest 1 Hz robot Wi-Fi snapshot. No network I/O. Unavailable until
+    // received, after 3 seconds, or on unsupported firmware. Failure leaves
+    // the output unchanged. Wi-Fi may be disconnected even while SDK is online.
+    bool getWifiStatus(WifiStatus* status) const;
+    std::optional<WifiStatus> getWifiStatusValue() const;
 
     bool getBatteryLevel(uint8_t* battery_level) const;
     bool getBatteryCurrent(float* battery_current) const;

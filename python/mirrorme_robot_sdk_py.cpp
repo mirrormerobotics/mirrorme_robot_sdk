@@ -9,12 +9,14 @@
 #include "request_robot_state.h"
 #include "joint_temperatures.h"
 #include "joint_states.h"
+#include "wifi_status.h"
 
 #include <array>
 #include <cstdint>
 #include <exception>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -549,6 +551,57 @@ PyObject* optional_joint_float(const std::optional<float>& value) {
     return Py_None;
 }
 
+template <typename T>
+PyObject* optional_integer(const std::optional<T>& value) {
+    if (!value) Py_RETURN_NONE;
+    if constexpr (std::is_unsigned_v<T>) {
+        return PyLong_FromUnsignedLongLong(*value);
+    } else {
+        return PyLong_FromLongLong(*value);
+    }
+}
+
+PyObject* state_get_wifi_status(PyObject* self, PyObject*) {
+    RequestRobotState* cpp = state_cpp(self);
+    if (!cpp) return nullptr;
+    try {
+        mirrorme_robot_sdk::WifiStatus wifi;
+        if (!cpp->getWifiStatus(&wifi)) Py_RETURN_NONE;
+
+        PyObject* connected = wifi.connected ? (*wifi.connected ? Py_True : Py_False) : Py_None;
+        PyObject* quality = optional_integer(wifi.signal_quality);
+        if (!quality) return nullptr;
+        PyObject* rssi = optional_integer(wifi.rssi_dbm);
+        if (!rssi) {
+            Py_DECREF(quality);
+            return nullptr;
+        }
+        PyObject* unix_timestamp = optional_integer(wifi.unix_timestamp_ms);
+        if (!unix_timestamp) {
+            Py_DECREF(quality);
+            Py_DECREF(rssi);
+            return nullptr;
+        }
+        PyObject* result = Py_BuildValue("{s:O,s:z#,s:z,s:O,s:O,s:K,s:K,s:O}",
+            "connected", connected,
+            "ssid", wifi.ssid ? wifi.ssid->data() : nullptr,
+            static_cast<Py_ssize_t>(wifi.ssid ? wifi.ssid->size() : 0),
+            "ipv4_address", wifi.ipv4_address ? wifi.ipv4_address->c_str() : nullptr,
+            "signal_quality", quality,
+            "rssi_dbm", rssi,
+            "monotonic_timestamp_ms", static_cast<unsigned long long>(wifi.monotonic_timestamp_ms),
+            "age_ms", static_cast<unsigned long long>(wifi.age_ms),
+            "unix_timestamp_ms", unix_timestamp);
+        Py_DECREF(quality);
+        Py_DECREF(rssi);
+        Py_DECREF(unix_timestamp);
+        return result;
+    } catch (const std::exception& exc) {
+        PyErr_SetString(PyExc_RuntimeError, exc.what());
+        return nullptr;
+    }
+}
+
 PyObject* state_get_joint_states(PyObject* self, PyObject*) {
     RequestRobotState* cpp = state_cpp(self);
     if (!cpp) return nullptr;
@@ -1050,6 +1103,7 @@ PyMethodDef StateMethods[] = {
     METHOD("getRobotSerialNumber", state_get_robot_serial_number, METH_NOARGS, "Return the whole-robot SN, or None before identity is available."),
     METHOD("getControlMode", state_get_control_mode, METH_NOARGS, "Return a ControlMode integer, or None when feedback is unavailable."),
     METHOD("getRobotModel", state_get_robot_model, METH_NOARGS, "Return a RobotModel integer, or None before identity is available."),
+    METHOD("getWifiStatus", state_get_wifi_status, METH_NOARGS, "Return the latest 1 Hz robot wlan0 snapshot, or None when unavailable or at least 3 seconds old. monotonic_timestamp_ms is the robot sample time. Signal quality (%), RSSI (dBm) and unix_timestamp_ms are optional."),
     METHOD("getJointStates", state_get_joint_states, METH_NOARGS, "Return a fresh N-axis joint snapshot with IDs and optional position/velocity/torque, or None."),
     METHOD("getJointTemperatures", state_get_joint_temperatures, METH_NOARGS, "Return a fresh dynamic temperature snapshot with joint IDs and optional Celsius readings, or None when unavailable or stale."),
     METHOD("getJointPosition", state_get_joint_position, METH_NOARGS, nullptr),
@@ -1098,6 +1152,7 @@ PyMethodDef MotionMethods[] = {
     METHOD("getRobotSerialNumber", state_get_robot_serial_number, METH_NOARGS, "Return the whole-robot SN, or None before identity is available."),
     METHOD("getControlMode", state_get_control_mode, METH_NOARGS, "Return a ControlMode integer, or None when feedback is unavailable."),
     METHOD("getRobotModel", state_get_robot_model, METH_NOARGS, "Return a RobotModel integer, or None before identity is available."),
+    METHOD("getWifiStatus", state_get_wifi_status, METH_NOARGS, "Return the latest 1 Hz robot wlan0 snapshot, or None when unavailable or at least 3 seconds old. monotonic_timestamp_ms is the robot sample time. Signal quality (%), RSSI (dBm) and unix_timestamp_ms are optional."),
     METHOD("getJointStates", state_get_joint_states, METH_NOARGS, "Return a fresh N-axis joint snapshot with IDs and optional position/velocity/torque, or None."),
     METHOD("getJointTemperatures", state_get_joint_temperatures, METH_NOARGS, "Return a fresh dynamic temperature snapshot with joint IDs and optional Celsius readings, or None when unavailable or stale."),
     METHOD("getJointPosition", state_get_joint_position, METH_NOARGS, nullptr),
@@ -1135,7 +1190,7 @@ PyMethodDef MotionMethods[] = {
            "Deprecated: use setControlMode(ControlMode.Navigator or ControlMode.RemoteControl)."),
     METHOD("setZeroPositionsFlag", motion_set_zero_positions_flag, METH_NOARGS, nullptr),
     METHOD("setWalk", motion_set_walk, METH_NOARGS, nullptr),
-    METHOD("setTrotRun", motion_set_trot_run, METH_NOARGS, "Select BPX-Pro medium-speed gait (15); unsupported on BPW."),
+    METHOD("setTrotRun", motion_set_trot_run, METH_NOARGS, "Select BPX-Pro medium-speed gait (15); unsupported on BPW and BPW-Auto."),
     METHOD("setRunning", motion_set_running, METH_NOARGS, nullptr),
     METHOD("setTumbler", motion_set_tumbler, METH_NOARGS,
            "BPX/BPX-Pro self-righting request from LyingDown; True means sent, not completed."),
@@ -1161,7 +1216,7 @@ PyMethodDef MotionMethods[] = {
     METHOD("setChargingSitDown", motion_set_charging_sit_down, METH_NOARGS,
            "Request charging sit-down; True means sent, not completed. Read motion-state feedback for progress."),
     METHOD("setCarryMode", motion_set_carry_mode, METH_VARARGS,
-           "Enable or disable carry mode (joint locking) on BPX, BPX-Pro, and BPW; False when disconnected or unsupported by robot firmware, True means sent."),
+           "Enable or disable carry mode (joint locking) on BPX, BPX-Pro, BPW, and BPW-Auto; False when disconnected or unsupported by robot firmware, True means sent."),
     METHOD("setDamping", motion_set_damping, METH_NOARGS, nullptr),
     {nullptr, nullptr, 0, nullptr},
 };
@@ -1181,6 +1236,7 @@ PyMethodDef JointMethods[] = {
     METHOD("getRobotSerialNumber", state_get_robot_serial_number, METH_NOARGS, "Return the whole-robot SN, or None before identity is available."),
     METHOD("getControlMode", state_get_control_mode, METH_NOARGS, "Return a ControlMode integer, or None when feedback is unavailable."),
     METHOD("getRobotModel", state_get_robot_model, METH_NOARGS, "Return a RobotModel integer, or None before identity is available."),
+    METHOD("getWifiStatus", state_get_wifi_status, METH_NOARGS, "Return the latest 1 Hz robot wlan0 snapshot, or None when unavailable or at least 3 seconds old. monotonic_timestamp_ms is the robot sample time. Signal quality (%), RSSI (dBm) and unix_timestamp_ms are optional."),
     METHOD("getJointStates", state_get_joint_states, METH_NOARGS, "Return a fresh N-axis joint snapshot with IDs and optional position/velocity/torque, or None."),
     METHOD("getJointTemperatures", state_get_joint_temperatures, METH_NOARGS, "Return a fresh dynamic temperature snapshot with joint IDs and optional Celsius readings, or None when unavailable or stale."),
     METHOD("getJointPosition", state_get_joint_position, METH_NOARGS, nullptr),
@@ -1365,6 +1421,7 @@ PyMODINIT_FUNC PyInit__mirrorme_robot_sdk() {
     add_int_constant(module, "ROBOT_MODEL_BPX", static_cast<long>(mirrorme_robot_sdk::RobotModel::BPX));
     add_int_constant(module, "ROBOT_MODEL_BPX_PRO", static_cast<long>(mirrorme_robot_sdk::RobotModel::BPXPro));
     add_int_constant(module, "ROBOT_MODEL_BPW", static_cast<long>(mirrorme_robot_sdk::RobotModel::BPW));
+    add_int_constant(module, "ROBOT_MODEL_BPW_AUTO", static_cast<long>(mirrorme_robot_sdk::RobotModel::BPWAuto));
 
 
     return module;

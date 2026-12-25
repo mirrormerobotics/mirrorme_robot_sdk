@@ -4,9 +4,9 @@
 
 MirrorMe Robot SDK 提供机器人状态查询、运动级控制和关节级控制的 C++ 与 Python 接口。
 
-SDK 版本：`2.3.0`
+SDK 版本：`2.4.0`
 
-文档更新日期：`2026-12-16`
+文档更新日期：`2026-12-25`
 
 当前 BPX 实现提供三种使用模式：
 
@@ -14,7 +14,7 @@ SDK 版本：`2.3.0`
 | ----- | ---------------------------------------- |
 | 状态查询层 | 只订阅并读取机器人状态，不发送控制指令，适合遥测和状态监控场景。         |
 | 运控调用层 | 发送站立、坐下、阻尼、速度控制等高层运动控制指令，同时可读取机器人状态。     |
-| 关节控制层 | 直接发送关节目标和前馈力矩，支持 BPX/BPX-Pro 的 12 轴和 BPW 的 16 轴。 |
+| 关节控制层 | 直接发送关节目标和前馈力矩，支持 BPX/BPX-Pro 的 12 轴和 BPW/BPW-Auto 的 16 轴。 |
 
 当前 SDK 接口和状态字段仍为初步实现，后续会逐步丰富可用接口和可读取的机器人状态。
 
@@ -28,6 +28,11 @@ MirrorMe Robot SDK 面向公司各机器人产品统一维护，服务于内部�
 | BPX（C2） | 支持机型和整机 SN 查询 | 现有运控接口及 12 关节接口；具体动作仍有机型限制。 |
 | BPX-Pro（C2） | 支持机型和整机 SN 查询 | 现有适用运控接口及 12 关节接口；不支持双足正立和倒立。 |
 | BPW（A2） | 机型与整机 SN 查询 | 基础状态、动态 N 轴关节/温度反馈及运动控制：站立、坐下、搬运模式、阻尼、速度、行走（`Walk=0`），支持 16 轴关节直控。 |
+| BPW-Auto（A2） | 机型与整机 SN 查询 | 状态反馈、运动指令和 16 轴关节直控均与 BPW 相同。 |
+
+下文中 BPW 的控制方式、限制和固件要求同样适用于 BPW-Auto。
+升级 SDK 时，如果应用使用 C++ 的 `RobotModel::BPW` 或 Python 的 `RobotModel.BPW` 判断机型，
+请在同一分支中也处理 `BPWAuto`。
 
 下文的网络默认值、运动状态、步态、速度限制、状态频率和机器人授时行为，适用于当前
 BPX 系列协议及实现对应功能的固件，并非所有产品的统一默认值。使用各项 API 前需确认
@@ -44,7 +49,7 @@ BPW 支持 `RequestRobotState` 和 `MotionLevelControl`，需要配套固件提�
 键盘模式 `0` 仍支持状态、身份和版本查询，但 MotionControl 握手明确返回不支持错误 `1`，
 不会报告控制会话已就绪。
 可读取 IMU、当前/上一运动状态与步态、最大指令速度、电池、充电口、硬急停、故障、
-机型、整机 SN、固件版本和控制模式；尚未收到反馈的字段仍为不可用，连接成功不代表所有字段均有效。
+机型、整机 SN、固件版本、Wi-Fi 状态和控制模式；尚未收到反馈的字段仍为不可用，连接成功不代表所有字段均有效。
 
 行走统一使用 `setWalk()` / `MotionGait.Walk = 0`。切换或起立后应等待 `MotionGait.Walk` 反馈，
 并在机器人静止时再发送速度指令。
@@ -74,7 +79,7 @@ server/client 示例支持 BPW 的 `gait walk`，其他不支持动作返回
 
 ### 跨机型关节直控
 
-C++ 和 Python 调用方可统一使用 `JointLevelControl`。连接就绪后，`getJointCount()` 在 BPX、BPX-Pro 上返回 12，在 BPW 上返回 16，其余时间返回 0。每次连接都需识别机型，不提供身份查询的旧固件无法建立关节控制会话。
+C++ 和 Python 调用方可统一使用 `JointLevelControl`。连接就绪后，`getJointCount()` 在 BPX、BPX-Pro 上返回 12，在 BPW 和 BPW-Auto 上返回 16，其余时间返回 0。每次连接都需识别机型，不提供身份查询的旧固件无法建立关节控制会话。
 
 使用配套的 SDK 和运控固件时，BPW 在 App 和键盘模式下均默认提供 16 轴关节直控。等待 `isConnected()` 且状态为 `MotionState.Developing`（C++ 为 `MotionState::Developing`），再发送首个 `setZeroJointCommand()`。控制循环从 `getJointStates()` 读取反馈，周期性调用 `setJointCommand(kp, position, kd, velocity, feedforward)`。五组数据都须匹配当前轴数，长度错误返回 false。成功表示本地已发送。自动重连后显式调用 `recoverJointControl()`，成功后读取实测角度并初始化新目标。
 
@@ -203,6 +208,7 @@ mirrorme_robot_sdk/
     motion_types.h
     joint_states.h
     joint_temperatures.h
+    wifi_status.h
     request_robot_state.h
     motion_level_control.h
     joint_level_control.h
@@ -363,7 +369,7 @@ if (robot_state.getSubGait(&raw_sub_gait)) {
 | `Running`      | `x: [-1.5, 3.0]`，`y: [-1.0, 1.0]`，`yaw: [-2.0, 2.0]` |
 | `Tumbler` | `[0.0, 0.0, 0.0]` |
 
-BPW 当前固件的 `Walk` 速度上限为 `[2.0, 1.0, 1.5]`
+BPW 和 BPW-Auto 当前固件的 `Walk` 速度上限为 `[2.0, 1.0, 1.5]`
 （m/s、m/s、rad/s）。实际策略上限以 `getMaxVelocity()` 反馈为准；上表为 BPX 系列策略。
 
 `Flip` 不使用行走速度指令。`Tumbler` 以六轴全零请求倒地爬起，不使用速度指令。`PoseTracking` 限制的是原地扭动指令，不是机身移动速度。对于 `Walk`、`Bipedal`、`WalkPhase` 和 `Running`，横向速度和偏航角速度会随着 `abs(x)` 增大进一步收缩，因此表中列出的是各轴基础限幅。
@@ -424,13 +430,13 @@ if (!robot_state.connect()) {
 
 `connect()` 表示启动“期望连接”：机器人暂时不可达时 SDK 会以100 ms至2 s的有界退避在后台自动重连，实时 TCP 状态请用 `isConnected()` 判断。只有收到机器人首个完整订阅响应才会报告已连接；即使断 Wi-Fi、断电或整机硬重启没有产生 TCP FIN/RST，持续收不到响应也会在有界时间内主动废弃半开连接并进入重连。显式 `disconnect()`、对象析构或进程退出会停止重试。每次真实连接及后台重连成功后，SDK 都会在当前 TCP 会话自动发起一次授时；重连仍不会恢复断线前的非零运动或关节目标。
 
-运动控制的新 TCP 会话会先周期发送完整零命令；零基线完成后，业务代码必须显式调用新的运动控制 API 才能恢复非零目标。BPX/BPX-Pro 关节控制会在发送完整或局部关节指令之前逐项校验。所有值须为有限值，Kp 范围为 0–500，Kd 为 0–50，位置为 ±4 rad，速度为 ±20 rad/s，前馈力矩须在对应轴的限位内。越界时返回 false，后续局部更新沿用上次成功发送的完整帧。关节会话自动重连后会拒绝下发指令。暂停命令循环，等待 `isConnected()`，确认需要恢复后调用 `recoverJointControl(timeout_ms)`（默认 6000 ms）。三种机型发生关节指令超时后，即使 TCP 仍在线，原订阅也会失去控制权。停止发包并调用 `recoverJointControl()`，SDK 将根据新的状态反馈按需在 Idle 重新订阅。运控收到零帧后才接受后续目标。确认 Developing 且本地零帧发送成功时返回 true。失败返回 false，继续保持禁止下发，可在解除联锁后显式重试。
+运动控制的新 TCP 会话会先周期发送完整零命令；零基线完成后，业务代码必须显式调用新的运动控制 API 才能恢复非零目标。BPX/BPX-Pro 关节控制会在发送完整或局部关节指令之前逐项校验。所有值须为有限值，Kp 范围为 0–500，Kd 为 0–50，位置为 ±4 rad，速度为 ±20 rad/s，前馈力矩须在对应轴的限位内。越界时返回 false，后续局部更新沿用上次成功发送的完整帧。关节会话自动重连后会拒绝下发指令。暂停命令循环，等待 `isConnected()`，确认需要恢复后调用 `recoverJointControl(timeout_ms)`（默认 6000 ms）。对于所有受支持的机型，关节指令超时后，即使 TCP 仍在线，原订阅也会失去控制权。停止发包并调用 `recoverJointControl()`，SDK 将根据新的状态反馈按需在 Idle 重新订阅。运控收到零帧后才接受后续目标。确认 Developing 且本地零帧发送成功时返回 true。失败返回 false，继续保持禁止下发，可在解除联锁后显式重试。
 
-使用配套固件时，BPX、BPX-Pro 和 BPW 在 IN2 充电联锁期间都会禁止关节直控，即使 TCP 已重连。充电期间建立的关节订阅需要重新申请。拔出充电器并等待机器人回到 Idle 后，调用 `recoverJointControl()` 恢复关节控制，再读取实测关节位置并生成新目标。如果充电期间的起立请求被拦截，拔出后请重新调用 `setStandUp()`。
+使用配套固件时，BPX、BPX-Pro、BPW 和 BPW-Auto 在 IN2 充电联锁期间都会禁止关节直控，即使 TCP 已重连。充电期间建立的关节订阅需要重新申请。拔出充电器并等待机器人回到 Idle 后，调用 `recoverJointControl()` 恢复关节控制，再读取实测关节位置并生成新目标。如果充电期间的起立请求被拦截，拔出后请重新调用 `setStandUp()`。
 
 三层客户端均将状态反馈 UDP 的首包、断流和恢复写入标准错误。TCP 订阅有效时，连续未收到有效包达到 1 秒或三个协商上传周期（取较长者）会打印一次提示。日志包含本地端口和等待时长。关节客户端还记录关节客户端主动重新订阅的原因及每次显式恢复的结果，包括会话、轴数、最近运动状态和实际耗时。
 
-普通状态按数据组保留原生上限，因此每组实际频率为 `min(请求频率, 原生上限)`：关节 1000 Hz、IMU 200 Hz、腿部里程计 50 Hz、运动状态 10 Hz、电池与温度 1 Hz。关节控制层的独立 `HighRate` 状态通道不受该接口影响。命令行示例可使用 `--state-rate 50` 设置同一参数。
+普通状态按数据组保留原生上限，因此每组实际频率为 `min(请求频率, 原生上限)`：关节 1000 Hz、IMU 200 Hz、腿部里程计 50 Hz、运动状态 10 Hz、电池、温度与 Wi-Fi 状态 1 Hz。关节控制层的独立 `HighRate` 状态通道不受该接口影响。命令行示例可使用 `--state-rate 50` 设置同一参数。
 
 ### 连接后自动同步机器人时间
 
@@ -475,6 +481,7 @@ if (!robot_state.connect()) {
 | `getMaxVelocity(float[3])`            | 当前最大速度限制。       |
 | `getBatteryLevel(uint8_t*)`           | 电池电量百分比。        |
 | `getBatteryCurrent(float*)`           | 电池电流。           |
+| `getWifiStatus(WifiStatus*)` / `getWifiStatusValue()` | 读取机器人 `wlan0` 的最新 Wi-Fi 快照。 |
 | `getJointTemperatures(JointTemperatures*)` | 按关节 ID 的动态温度快照，保留单项可用性与年龄。 |
 | `getMotorTemperature(std::vector<float>&)` | 完整动态电机温度列表。 |
 | `getDriverTemperature(std::vector<float>&)` | 完整动态驱动器温度列表。 |
@@ -496,6 +503,60 @@ SDK 也提供返回数组、结构体或数值的可选辅助接口，例如 `ge
 可直接返回 `MotionState` 或 `MotionGait`。
 
 示例：[C++](example/request_robot_state_example.cpp) / [Python](example/request_robot_state_example.py)。
+
+### 查询机器人 Wi-Fi 状态
+
+BPX、BPX-Pro、BPW 和 BPW-Auto 配套固件在 `connect()` 后自动以 1 Hz 更新 `wlan0` 状态。
+`RequestRobotState`、`MotionLevelControl` 和 `JointLevelControl` 都可以立即读取本地快照。
+即使 SDK 通过网线或机器人热点连接，读取的仍是机器人连接路由器的无线网卡。
+
+```cpp
+if (const auto wifi = robot_state.getWifiStatusValue()) {
+    if (wifi->ipv4_address) std::cout << *wifi->ipv4_address << std::endl;
+    if (wifi->rssi_dbm) std::cout << *wifi->rssi_dbm << " dBm" << std::endl;
+    std::cout << "monotonic_timestamp_ms=" << wifi->monotonic_timestamp_ms << std::endl;
+    if (wifi->unix_timestamp_ms) std::cout << "unix_timestamp_ms=" << *wifi->unix_timestamp_ms << std::endl;
+}
+```
+
+```python
+wifi = robot_state.getWifiStatus()
+if wifi is not None:
+    if wifi["ipv4_address"] is not None:
+        print(wifi["ipv4_address"])
+    if wifi["rssi_dbm"] is not None:
+        print(wifi["rssi_dbm"], "dBm")
+    print("monotonic_timestamp_ms=", wifi["monotonic_timestamp_ms"], sep="")
+    if wifi["unix_timestamp_ms"] is not None:
+        print("unix_timestamp_ms=", wifi["unix_timestamp_ms"], sep="")
+```
+
+C++ 的 `WifiStatus` 和 Python 的 `WifiStatus` 字典具有相同字段。除 `monotonic_timestamp_ms` 和 `age_ms` 外，其余字段可独立缺失，缺失时为 `std::nullopt` 或 `None`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `connected` | Wi-Fi 是否已连接。`false` 表示已断开，空值表示状态未知。 |
+| `ssid` | 当前已连接的网络名称。 |
+| `ipv4_address` | 网卡的首个 IPv4 地址。断开后系统可能仍保留地址，请用 `connected` 判断连接状态。 |
+| `signal_quality` | 信号质量百分比，范围 0–100，0 是有效值。 |
+| `rssi_dbm` | 无线驱动报告的当前连接 RSSI，单位 dBm，保留正负号。此值独立于信号质量百分比。 |
+| `monotonic_timestamp_ms` | 机器人单调时钟上的采样时间，单位毫秒。 |
+| `age_ms` | SDK 本地单调时钟自收到快照起经过的毫秒数。 |
+| `unix_timestamp_ms` | 机器人采样时的系统时间，单位为自 1970-01-01 00:00:00 UTC 起经过的毫秒数。0 是有效值。 |
+
+C++ 和 Python 的 `request_robot_state_example` 在 `unix_timestamp_ms` 旁显示 `sample_time_local`，按运行示例的电脑时区显示机器人采样时间，精确到毫秒并标明 UTC 偏移量。时间戳缺失或无法转换时显示 `<unavailable>`。
+
+`unix_timestamp_ms` 可用于对齐日志。旧固件未提供该字段、读取失败或系统时间早于 Unix 纪元时，此字段为空。系统校时可能导致该值回退。计算采样间隔请使用同一次开机期间的 `monotonic_timestamp_ms`，判断快照新鲜度请使用 `age_ms`。
+
+未连接 Wi-Fi、驱动未提供 RSSI、读取失败或固件只支持前四项时，`rssi_dbm` 为空，其他字段仍可读取。
+
+固件不支持 Wi-Fi 状态查询、尚未收到快照、SDK 断开或距上次接收快照已满 3 秒时，C++ 返回 `false` 或 `std::nullopt`，Python 返回 `None`。
+重连或切换目标 IP 后需等待新快照。`getWifiStatus(WifiStatus*)` 失败时保留原输出值。
+
+升级后，请使用同一版 SDK 的头文件和原生库重新编译并链接 C++ 应用，确保 `WifiStatus` 的结构布局一致。
+
+所有 SDK 订阅者都可读取 SSID 和 IPv4 地址。当前 SDK 不验证客户端身份，请在可信网络中使用。
+`request_robot_state_example` 每帧显示的 Wi-Fi 字段与 `motion_level_control_client_example wifi` 一致。两者都会输出 SSID 和 IPv4 地址，分享日志前请注意隐去这些网络信息。
 
 ### 状态查询示例覆盖范围
 
@@ -528,7 +589,7 @@ SDK 原有自动重连行为不变。
 | 接口 | 说明 |
 | --- | --- |
 | `getRobotSerialNumber(std::string*)` | 读取整机原始 SN，成功返回 `true`。 |
-| `getRobotModel(RobotModel*)` | 读取机器人硬件识别出的机型。 |
+| `getRobotModel(RobotModel*)` | 读取 SDK 识别出的机型。 |
 | `getRobotSerialNumberValue()` | 返回 `std::optional<std::string>`。 |
 | `getRobotModelValue()` | 返回 `std::optional<RobotModel>`。 |
 | `getControlMode(ControlMode*)` | 读取当前控制模式，成功返回 `true`。 |
@@ -542,8 +603,11 @@ SDK 原有自动重连行为不变。
 | `BPX` | `1` |
 | `BPXPro` | `2` |
 | `BPW` | `3` |
+| `BPWAuto` | `4` |
 
-SN 为整机序列号。
+对于 BPW 系列，整机 SN 以 `A210` 开头时，SDK 返回 `RobotModel::BPWAuto`。
+整机 SN 为空或具有其他前缀时，SDK 返回 `RobotModel::BPW`。
+支持 BPW 的旧版 SDK 仍将这两种机型都识别为 `BPW`。
 
 ```cpp
 // 在 connect() 后的状态读取循环中调用。
@@ -560,7 +624,7 @@ if (sn && model) {
 连接初始化和自动重连时，成功获取身份信息后打印一次：
 
 ```text
-robot identity: SN=BPX-example-SN, model=BPX-Pro
+robot identity: SN=A210JS261223S00001, model=BPW-Auto
 ```
 
 当前控制模式随状态反馈更新，可通过 `getControlMode()` 或 `getControlModeValue()` 读取。
@@ -618,7 +682,7 @@ if (!motion.connect()) {
 | `setStandUp()`                             | 请求站立模式。                        |
 | `setSitDown()`                             | 请求坐下模式。                        |
 | `setChargingSitDown()` | 请求充电坐下；返回命令是否发送成功。 |
-| `setCarryMode(bool enabled)` | 开启或关闭搬运模式（关节锁定），支持 BPX、BPX-Pro、BPW；返回命令是否发送成功。 |
+| `setCarryMode(bool enabled)` | 开启或关闭搬运模式（关节锁定），支持 BPX、BPX-Pro、BPW 和 BPW-Auto。返回命令是否发送成功。 |
 | `setDamping()`                             | 请求关节阻尼模式。                      |
 
 已移除未实现的 Python 占位接口 `setUpright()`。四足起立使用 `setStandUp()`，
@@ -632,7 +696,7 @@ BPX 双足正立或倒立使用 `setBipedal()` / `setInvBipedal()`。
 上一状态不是完成标志，阻尼请求或安全保护也可能提前中断动作；充电器是否插入需另读
 `getChargerIn1/2()`，硬急停开关状态见 `getHardEstop()`。
 
-在 BPX、BPX-Pro 和 BPW 上（需要配套固件），调用 `setCarryMode(bool enabled)` 开启或关闭搬运模式（关节锁定）。连接不支持该功能的旧版运控固件时，`setCarryMode()` 会在本地打印错误日志并直接返回 `false`，不发送控制报文，也不影响当前活跃的控制会话。连接支持该功能的固件时，`setCarryMode(true)` 发送目标状态 `8`（`MotionState::JointLocking`）、Walk 步态和零速度：机器人处于趴下状态（`MotionState::LyingDown`）时直接进入搬运锁定；处于站立或运动状态时先减速清零、切回可趴下步态并趴下后再进入锁定。`setCarryMode(false)` 发送目标状态 `0`（`MotionState::LyingDown`）和零速度，用于解除搬运锁定（或在趴下过渡期间取消锁定）回到趴下待机。返回 `true` 仅表示命令已发送，不代表已进入或解除；可通过 `getCurrentMotionState()` / `getLastMotionState()` 观察 `MotionState::JointLocking`（`8`）。SDK 断线或重连后均保持已开启的搬运锁定，直至显式调用 `setCarryMode(false)`、由 App/键盘解除，或被阻尼、安全保护及充电联锁中断。
+在 BPX、BPX-Pro、BPW 和 BPW-Auto 上（需要配套固件），调用 `setCarryMode(bool enabled)` 开启或关闭搬运模式（关节锁定）。连接不支持该功能的旧版运控固件时，`setCarryMode()` 会在本地打印错误日志并直接返回 `false`，不发送控制报文，也不影响当前活跃的控制会话。连接支持该功能的固件时，`setCarryMode(true)` 发送目标状态 `8`（`MotionState::JointLocking`）、Walk 步态和零速度：机器人处于趴下状态（`MotionState::LyingDown`）时直接进入搬运锁定；处于站立或运动状态时先减速清零、切回可趴下步态并趴下后再进入锁定。`setCarryMode(false)` 发送目标状态 `0`（`MotionState::LyingDown`）和零速度，用于解除搬运锁定（或在趴下过渡期间取消锁定）回到趴下待机。返回 `true` 仅表示命令已发送，不代表已进入或解除；可通过 `getCurrentMotionState()` / `getLastMotionState()` 观察 `MotionState::JointLocking`（`8`）。SDK 断线或重连后均保持已开启的搬运锁定，直至显式调用 `setCarryMode(false)`、由 App/键盘解除，或被阻尼、安全保护及充电联锁中断。
 
 在 BPX/BPX-Pro 处于 `MotionState::LyingDown`（趴下状态）时，调用 `setTumbler()`
 请求倒地爬起。每次调用发送一次恢复请求，内容为六轴全零和子步态 0；SDK 的周期
@@ -705,7 +769,7 @@ C++ 和 Python 的 `setVelocityControlFlag(bool)` 均已弃用。该接口保留
 [C++](example/motion_level_control_example.cpp) 与
 [Python](example/motion_level_control_example.py) 使用相同流程：
 
-1. 最多等待 10 秒，确认连接已完成、型号明确为 BPX/BPX-Pro/BPW，且已收到运动状态和步态反馈。
+1. 最多等待 10 秒，确认连接已完成、型号明确为 BPX/BPX-Pro/BPW/BPW-Auto，且已收到运动状态和步态反馈。
    型号未知或不可用时不开始动作。
 2. BPX/BPX-Pro 请求零位准备，BPW 跳过，然后准备 1 秒。
 3. 请求起立，最多等待 10 秒，确认新的运动反馈时间戳报告 `Motion`（`6`）。
@@ -764,7 +828,7 @@ if (sent && motion.getCurrentGaitEnum() == mirrorme_robot_sdk::MotionGait::PoseT
 
 类：`mirrorme_robot_sdk::JointLevelControl`
 
-BPX、BPX-Pro 和 BPW 的配套运控默认等待首个有效关节指令 1000 ms，后续有效指令间隔达到 200 ms 时清除目标并转入 `JointDamping`。
+BPX、BPX-Pro、BPW 和 BPW-Auto 的配套运控默认等待首个有效关节指令 1000 ms，后续有效指令间隔达到 200 ms 时清除目标并转入 `JointDamping`。
 
 该层用于直接发送关节控制指令。它同样继承 `RequestRobotState` 的全部状态查询接口，因此应用程序可以在同一个循环中发送关节目标并读取机器人状态。
 
@@ -796,7 +860,7 @@ if (!joint.connect()) {
 }
 ```
 
-客户端使用 `getJointCount()` 确定完整指令的长度，三种机型均可通过 `getJointStates()` 读取反馈。表中五个单字段更新接口适用于已发送完整指令的 BPX/BPX-Pro。
+客户端使用 `getJointCount()` 确定完整指令的长度，所有受支持的机型均可通过 `getJointStates()` 读取反馈。表中五个单字段更新接口适用于已发送完整指令的 BPX/BPX-Pro。
 
 | 接口                                       | 说明                |
 | ---------------------------------------- | ----------------- |
@@ -895,7 +959,8 @@ if sn is not None and model is not None:
     print(sn, mirrorme_robot_sdk.RobotModel(model).name)
 ```
 
-机型枚举为 `RobotModel.Unknown = 0`、`BPX = 1`、`BPXPro = 2`、`BPW = 3`。
+机型枚举为 `RobotModel.Unknown = 0`、`BPX = 1`、`BPXPro = 2`、`BPW = 3`、`RobotModel.BPWAuto = 4`。
+BPW 系列中，整机 SN 以 `A210` 开头的机型为 BPW-Auto。
 判断是否收到机型时请使用 `model is not None`，因为 `Unknown` 的值是 `0`。
 
 这三个类也提供 `getControlMode()`，返回控制模式整数；未收到反馈或断连时返回 `None`。
@@ -1117,8 +1182,8 @@ if motion.getCurrentGait() == mirrorme_robot_sdk.MotionGait.Tumbler:
     print("self-righting in progress")
 ```
 
-Python 2.2.2 新增 `MotionLevelControl.setCarryMode(enabled: bool) -> bool` 和
-`MotionState.JointLocking = 8`，用于在 BPX、BPX-Pro 和 BPW 上开启或关闭搬运模式（需要配套固件）：
+使用配套固件时，可通过 `MotionLevelControl.setCarryMode(enabled: bool) -> bool` 在 BPX、BPX-Pro、
+BPW 和 BPW-Auto 上开启或关闭搬运模式。通过 `MotionState.JointLocking = 8` 确认已锁定。
 
 ```python
 # 开启搬运模式（关节锁定）。
@@ -1158,13 +1223,17 @@ SDK 通过网络与 BPX 实现通讯。请根据「网络连接与 IP」选用�
 # C++（在仓库根目录运行）
 ./build/motion_level_control_server_example --robot-ip 192.168.1.143
 ./build/motion_level_control_client_example status
+./build/motion_level_control_client_example wifi
 
 # Python（先安装 Python SDK；与上述 C++ 服务端二选一）
 python3 example/motion_level_control_server_example.py --robot-ip 192.168.1.143
 python3 example/motion_level_control_client_example.py status
+python3 example/motion_level_control_client_example.py wifi
 ```
 
 服务端默认监听 `127.0.0.1:50051`。跨机器使用时，服务端通过 `--listen-ip` 指定监听地址，客户端通过 `--server-ip` 指定服务端地址；端口分别使用 `--listen-port` 和 `--server-port`。该示例没有认证，仅适用于可信网络。一个服务端依次处理客户端连接；客户端不带命令时进入交互模式。
+
+`wifi` 单独查询机器人 `wlan0`，返回连接状态、SSID、IPv4、信号质量、RSSI（dBm）和时间信息。`sample_time_local` 由服务端将 `unix_timestamp_ms` 转换为服务端电脑所在时区的时间，包含毫秒和 UTC 偏移量。暂时无快照时返回 `OK wifi=<unavailable>`。
 
 `status` 返回连接状态、SN、机型、ControlMode、当前/上一运动状态、步态、最大速度以及电池和充电状态；暂不可用的字段显示 `<unavailable>`。服务端每秒打印带本机毫秒时间戳的状态，`battery_level`、`battery_current`、`charger_in1`、`charger_in2` 和 `hard_estop` 位于同一行。
 
@@ -1174,12 +1243,12 @@ python3 example/motion_level_control_client_example.py status
 已有原生 BPX-Pro 慢跑步态也同步提供 Python `setTrotRun()` / `MotionGait.TrotRun = 15`
 及示例命令 `gait trotrun`，速度上限为 `[2.5, 0.5, 2.0]`。
 
-BPW 仅支持 `gait walk`；其他不支持的动作返回错误。
+步态命令中，BPW 和 BPW-Auto 仅支持 `gait walk`。不支持的动作返回错误。
 
-支持 `zero`、`stand`、`stand-spin`、`tumbler`、`sit`、`charging-sit`、`carry on|off`、`damping`、`stop`、`velocity X Y YAW`、`velocity-control on|off` 和 `gait NAME`；`jump up|front|back|left|right` 分别对应向上、向前、向后、向左、向右跳跃（BPX）。实际可用动作以机型支持为准。客户端 `-h`/`--help` 可在不连接服务端时查看完整命令；连接后输入 `help` 可查看命令及全部步态、跳跃选项，`quit`（或 `shutdown`）关闭服务端。客户端显示的 `OK` 表示命令已被服务端处理，不表示机器人已完成动作。
+支持 `status`、`wifi`、`zero`、`stand`、`stand-spin`、`tumbler`、`sit`、`charging-sit`、`carry on|off`、`damping`、`stop`、`velocity X Y YAW`、`velocity-control on|off` 和 `gait NAME`；`jump up|front|back|left|right` 分别对应向上、向前、向后、向左、向右跳跃（BPX）。实际可用动作以机型支持为准。客户端 `-h`/`--help` 可在不连接服务端时查看完整命令；连接后输入 `help` 可查看命令及全部步态、跳跃选项，`quit`（或 `shutdown`）关闭服务端。客户端显示的 `OK` 表示命令已被服务端处理，不表示机器人已完成动作。
 `velocity-control on` 每次都向机器人申请 `Navigator`，即使当前已显示为 `Navigator`，也要等机器人确认后才返回 `OK`。每次申请成功后请发送一条新的 `velocity` 命令。`velocity` 仅在机器人上报 `Navigator` 时发送绝对速度值。无法上报速度控制来源的旧固件不支持这些命令。`velocity-control off` 选择 `RemoteControl`。`stop` 先发送零速，再选择 `RemoteControl`。
 
-`stand-spin` 异步执行起立并原地转圈的组合动作：等待新的 `Motion` 与 `Walk` 反馈，以 `1.0 rad/s` 偏航 3 秒，随后零速并保持站立。执行期间拒绝其他运动命令，仍可查询 `status`，并可用 `stop` 中止。机器人确认 `Navigator` 后才开始动作，结束后恢复 `RemoteControl`。起立与 Walk 确认各最多等待 10 秒；连接丢失或运动反馈停更 1 秒会停止组合动作，并由服务端记录日志。
+`stand-spin` 异步执行起立并原地转圈的组合动作：等待新的 `Motion` 与 `Walk` 反馈，以 `1.0 rad/s` 偏航 3 秒，随后零速并保持站立。执行期间拒绝其他运动命令，仍可查询 `status` 和 `wifi`，并可用 `stop` 中止。机器人确认 `Navigator` 后才开始动作，结束后恢复 `RemoteControl`。起立与 Walk 确认各最多等待 10 秒；连接丢失或运动反馈停更 1 秒会停止组合动作，并由服务端记录日志。
 
 ```bash
 ./build/motion_level_control_client_example stand-spin
@@ -1200,7 +1269,7 @@ python3 example/motion_level_control_client_example.py status
 两种服务端的 `tumbler` 命令均调用 `setTumbler()`。在机器人趴下时发送；恢复过程中
 查询 `status` 可见 `gait=11(Tumbler)`。
 
-两种服务端的 `carry on` 和 `carry off` 命令分别调用 `setCarryMode(true)` 和 `setCarryMode(false)`（支持 BPX、BPX-Pro、BPW，需要配套固件）。锁定期间查询 `status` 可见 `motion_state=8(JointLocking)`；解除回到趴下待机后可见 `last_motion_state=8(JointLocking)`。
+两种服务端的 `carry on` 和 `carry off` 命令分别调用 `setCarryMode(true)` 和 `setCarryMode(false)`（支持 BPX、BPX-Pro、BPW 和 BPW-Auto，需要配套固件）。锁定期间查询 `status` 可见 `motion_state=8(JointLocking)`；解除回到趴下待机后可见 `last_motion_state=8(JointLocking)`。
 
 ```bash
 ./build/motion_level_control_client_example carry on

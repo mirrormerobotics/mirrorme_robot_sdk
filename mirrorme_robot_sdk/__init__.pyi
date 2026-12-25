@@ -29,6 +29,7 @@ class RobotModel(IntEnum):
     BPX: int
     BPXPro: int
     BPW: int
+    BPWAuto: int
 
 
 class MotionState(IntEnum):
@@ -52,6 +53,17 @@ class MotionGait(IntEnum):
     Running: int
     Tumbler: int
     Jump: int
+
+
+class WifiStatus(TypedDict):
+    connected: Optional[bool]
+    ssid: Optional[str]
+    ipv4_address: Optional[str]
+    signal_quality: Optional[int]
+    rssi_dbm: Optional[int]
+    monotonic_timestamp_ms: int
+    age_ms: int
+    unix_timestamp_ms: Optional[int]
 
 
 class JointState(TypedDict):
@@ -116,6 +128,7 @@ class RequestRobotState:
     def getRobotSerialNumber(self) -> Optional[str]: ...
     def getRobotVersion(self) -> Optional[Tuple[int, int, int, int, int, int]]: ...
     def getRobotModel(self) -> Optional[int]: ...
+    def getWifiStatus(self) -> Optional[WifiStatus]: ...
     def getJointStates(self) -> Optional[JointStates]: ...
     def getJointTemperatures(self) -> Optional[JointTemperatures]: ...
     def getControlMode(self) -> Optional[int]: ...

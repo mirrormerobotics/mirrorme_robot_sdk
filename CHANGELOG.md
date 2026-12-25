@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-24
+
+### Added
+
+- Add `RobotModel::BPWAuto` in C++ and `RobotModel.BPWAuto` in Python (value `4`) for BPW robots with a whole-robot SN starting with `A210`. BPW-Auto uses the same motion commands and 16-axis joint control as BPW. Older SDKs with BPW support continue to report `BPW`.
+- Add Wi-Fi status to the C++ and Python SDKs with `getWifiStatus` and the `wifi` example command. Matching BPX, BPX-Pro, BPW and BPW-Auto firmware reports the connection state, SSID, IPv4 address, signal quality percentage and driver RSSI (dBm) for `wlan0` at 1 Hz. The `rssi_dbm` field is empty when the reading is unavailable.
+- Wi-Fi snapshots include the robot’s monotonic sample time (`monotonic_timestamp_ms`), the optional Unix sample time (`unix_timestamp_ms`) and the time since the SDK received the snapshot (`age_ms`), all in milliseconds. After upgrading, rebuild and relink C++ applications with matching SDK headers and native libraries.
+- Show the same Wi-Fi fields in the same order in `request_robot_state_example` and `motion_level_control_client_example wifi`, including SSID, IPv4 address and local sample time with the UTC offset.
+
 ## [2.3.0] - 2026-12-14
 
 ### Added
@@ -490,7 +499,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial Linux x86_64 and aarch64 shared libraries, CMake configuration, and
   C++ examples.
 
-[Unreleased]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/v2.0.0...v2.2.1
 [2.0.0]: https://github.com/mirrormerobotics/mirrorme_robot_sdk/compare/cafa332...v2.0.0
